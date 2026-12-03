@@ -29,6 +29,8 @@ _exclude:
   - "<% if not dead_letter %>tests/test_dead_letter.py<% endif %>"
   - "<% if not read_replica %>core/replica<% endif %>"
   - "<% if not read_replica %>tests/test_replica*.py<% endif %>"
+  - "<% if not loadtest %>docker-compose.loadtest.yml<% endif %>"
+  - "<% if not loadtest %>loadtest<% endif %>"
 
 _tasks:
   - command: |
@@ -126,3 +128,11 @@ read_replica:
     Route plain reads to a Postgres read replica (DATABASE_REPLICA_URL), keep a request
     on the primary once it writes, and fail reads over to the primary when the replica
     is down. Adds the postgres-replica container. Without it, everything uses one engine.
+
+loadtest:
+  type: bool
+  default: false
+  help: >-
+    k6 load test against several app replicas behind Caddy (`just loadtest`). Adds
+    docker-compose.loadtest.yml, loadtest/ and a Caddy site that trusts the k6
+    container's X-Forwarded-For. Without it, none of these exist.

@@ -234,12 +234,18 @@ The first question is `project_name`, in kebab-case. It defaults to the folder n
 OpenAPI title), the `my_app` and `my_app_test` databases, the `my-app-*` container names and
 the `*.my-app.localhost` Caddy hosts.
 
+A project generated before the `loadtest` question existed should update with
+`--data loadtest=true` to keep the load test. Without it, the `just loadtest` recipes and the
+Caddy site are removed, but Copier leaves `docker-compose.loadtest.yml` and `loadtest/` in
+place for you to delete.
+
 | Add-on | Question | What it adds |
 |---|---|---|
 | bcrypt pool | `bcrypt_pool` | A bounded thread pool for password hashing. Past the limit, logins get a 503 with `Retry-After` instead of queueing. Without it, hashing uses `asyncio.to_thread`. |
 | Redis token blocklist | `redis_blocklist` | Caches revoked token ids in Redis, so an authenticated request checks Redis instead of the database. Without it, every request reads the `revoked_tokens` table, which stays the source of truth either way. |
 | Dead-letter queue | `dead_letter` | Jobs that exhaust their retries land in a `dead_letter_jobs` table, with an admin API to list, retry and purge them. Without it, such a job is only logged. The transactional outbox itself is always included. |
 | Read replica | `read_replica` | Sends plain reads to a Postgres replica (`DATABASE_REPLICA_URL`), keeps a request on the primary once it writes, fails reads over to the primary when the replica is down, and adds the `postgres-replica` container. Without it, everything uses one engine. |
+| Load test | `loadtest` | A k6 load test against several `app` replicas behind Caddy (`just loadtest`): `docker-compose.loadtest.yml`, `loadtest/`, and a Caddy site that trusts the k6 container's `X-Forwarded-For` so each virtual user gets its own rate-limit bucket. Without it, none of these exist. |
 
 ## Getting started
 
@@ -312,7 +318,7 @@ docker-compose --profile app up -d --build   # or: just docker-app
 This builds and runs the app plus the SAQ worker as containers (`fasti-app`, `fasti-worker`),
 pointed at the same `postgres-primary`/`redis`/`mailpit` services over the Compose network,
 and runs `alembic upgrade head` on boot. Both containers read from the primary only; with
-the `read_replica` add-on, the load-test overlay points them at the replica. To have the `caddy` gateway route
+the `read_replica` and `loadtest` add-ons, the load-test overlay points them at the replica. To have the `caddy` gateway route
 `api.fasti.localhost` to the dockerized app instead of the host process, set
 `API_UPSTREAM=app:8000` in `.env` and restart `caddy`.
 

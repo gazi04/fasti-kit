@@ -7,7 +7,8 @@ scrape_configs:
     static_configs:
       - targets: ['host.docker.internal:8000']
 
-  # Each dockerized `app` replica as its own instance (load test, see docs/load-testing.md).
+  # Each dockerized `app` container as its own instance (`--profile app`, or the replicas
+  # of the load test).
   - job_name: 'app_replicas'
     scrape_interval: 5s
     dns_sd_configs:

@@ -34,19 +34,11 @@ migrate message="":
 seed:
   uv run seed --reset
 
-docker:
-  docker-compose up -d
-
-docker-full:
-  docker-compose --profile full up -d
-
-docker-app:
-  docker-compose --profile app up -d --build
-
+# % if loadtest
 compose_load := "docker compose -f docker-compose.yml -f docker-compose.loadtest.yml"
 load_password := "load-test-password"
 
-# k6 against N app replicas behind Caddy; see docs/load-testing.md
+# k6 against N app replicas behind Caddy, with the scenario in loadtest/api.js
 loadtest replicas="3" vus="50" duration="3m" users="100":
   {{compose_load}} --profile app up -d --build --wait --scale app={{replicas}} postgres-primary redis mailpit caddy prometheus app worker
   {{compose_load}} restart caddy prometheus
@@ -56,3 +48,13 @@ loadtest replicas="3" vus="50" duration="3m" users="100":
 
 loadtest-down:
   {{compose_load}} --profile app rm --stop --force app worker
+
+# % endif
+docker:
+  docker-compose up -d
+
+docker-full:
+  docker-compose --profile full up -d
+
+docker-app:
+  docker-compose --profile app up -d --build

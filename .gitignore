@@ -29,4 +29,6 @@ htmlcov/
 .vscode/
 
 logs/
+# % if loadtest
 loadtest/results/
+# % endif

@@ -31,6 +31,37 @@ _exclude:
   - "<% if not read_replica %>tests/test_replica*.py<% endif %>"
 
 _tasks:
+  - command: |
+      uv run --no-project --quiet python - <<'EOF'
+      import re
+      from pathlib import Path
+
+      name = "[[= project_name =]]"
+      replacements = [
+          (r"fasti_kit", name.replace("-", "_")),
+          (r"(?<!gazi04/)fasti-kit", name),
+          (r"Fasti Kit", name.replace("-", " ").title()),
+          (r"(?<!gazi04/)\bfasti(?=[-.])", name),
+      ]
+      skipped_dirs = {".git", ".venv", "node_modules"}
+      answers_file = Path("[[= _copier_conf.answers_file =]]")
+
+      for path in Path().rglob("*"):
+          if not path.is_file() or path == answers_file:
+              continue
+          if skipped_dirs.intersection(path.parts):
+              continue
+          try:
+              text = path.read_text(encoding="utf-8")
+          except UnicodeDecodeError:
+              continue
+          renamed = text
+          for pattern, replacement in replacements:
+              renamed = re.sub(pattern, replacement, renamed)
+          if renamed != text:
+              path.write_text(renamed, encoding="utf-8")
+      EOF
+    when: "[[= project_name != 'fasti-kit' =]]"
   - uv run --frozen ruff check --fix --select I --quiet .
   - uv run --frozen ruff format --quiet .
   - |
@@ -54,6 +85,17 @@ _tasks:
     refreshed["generated_at"] = template_baseline["generated_at"]
     baseline.save_to_file(refreshed, path)
     EOF
+
+project_name:
+  type: str
+  default: "[[= _folder_name | lower | replace('_', '-') | replace(' ', '-') =]]"
+  help: >-
+    Project name in kebab-case, e.g. my-app. Used for the Python package, the database
+    names (my_app, my_app_test), the container names and the *.my-app.localhost hosts.
+  validator: >-
+    <% if not (project_name | regex_search('^[a-z][a-z0-9]*(-[a-z0-9]+)*$')) %>
+    Use lowercase letters and digits, separated by single hyphens, starting with a letter.
+    <% endif %>
 
 bcrypt_pool:
   type: bool

@@ -219,14 +219,20 @@ The repo is a [Copier](https://copier.readthedocs.io/) template. The base is alw
 the heavier parts are add-ons you choose when you generate the project, or add later.
 
 ```bash
-uvx copier copy --trust gh:gazi04/fasti-kit my-app      # asks which add-ons to include
+uvx copier copy --trust gh:gazi04/fasti-kit my-app      # asks for the name and the add-ons
 
 cd my-app
 uvx copier update --trust --data bcrypt_pool=true      # add an add-on later
 ```
 
-`--trust` lets Copier run its post-generation `ruff` pass. `copier update` leaves the change as
-a normal diff, so review it with `git diff` before committing.
+`--trust` lets Copier run its post-generation tasks: the rename below, `ruff`, and a refresh
+of `.secrets.baseline`. `copier update` leaves the change as a normal diff, so review it with
+`git diff` before committing.
+
+The first question is `project_name`, in kebab-case. It defaults to the folder name, so
+`my-app` above gives `my-app`. It becomes the package name in `pyproject.toml` (and so the
+OpenAPI title), the `my_app` and `my_app_test` databases, the `my-app-*` container names and
+the `*.my-app.localhost` Caddy hosts.
 
 | Add-on | Question | What it adds |
 |---|---|---|

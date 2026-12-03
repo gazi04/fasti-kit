@@ -91,7 +91,7 @@ services:
   mailpit:
     logging: *default-logging
     image: axllent/mailpit
-    container_name: mailpit
+    container_name: fasti-mailpit
     restart: unless-stopped
     volumes:
       - mailpit_data:/data
@@ -147,7 +147,7 @@ services:
     logging: *default-logging
     profiles: ["gateway", "full"]
     image: caddy:2-alpine
-    container_name: fasti_gateway
+    container_name: fasti-gateway
     environment:
       API_UPSTREAM: ${API_UPSTREAM:-host.docker.internal:8000}
     ports:

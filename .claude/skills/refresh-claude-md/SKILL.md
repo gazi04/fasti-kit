@@ -5,7 +5,7 @@ description: Audit fasti-kit's CLAUDE.md against the actual current repo state a
 
 # Refresh CLAUDE.md
 
-Bring `/home/gazi/Documents/projects/fasti-kit/CLAUDE.md` back in sync with the repo as it stands right now. This is a drift audit + rewrite, not a from-scratch `/init` — read the existing file first and treat every claim in it as a hypothesis to verify, not ground truth.
+Bring the project's `CLAUDE.md` back in sync with the repo as it stands right now. This is a drift audit + rewrite, not a from-scratch `/init` — read the existing file first and treat every claim in it as a hypothesis to verify, not ground truth.
 
 ## Process
 

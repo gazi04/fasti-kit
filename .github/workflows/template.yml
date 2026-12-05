@@ -1,0 +1,88 @@
+name: template
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: template-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  variants:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.list.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.13"
+
+      - id: list
+        run: echo "matrix=$(.github/scripts/check_template_variant.sh list)" >> "$GITHUB_OUTPUT"
+
+  render:
+    name: render (${{ matrix.variant }})
+    needs: variants
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.variants.outputs.matrix) }}
+    env:
+      DATABASE_URL: postgresql+asyncpg://postgres@localhost:5432/postgres
+      JWT_ALGORITHM: HS256
+      ALLOWED_ORIGINS: '["http://localhost:3000"]'
+      MAIL_FROM: ci@example.com
+      MAIL_PORT: "1025"
+      MAIL_SERVER: localhost
+      MAIL_STARTTLS: "False"
+      MAIL_SSL_TLS: "False"
+      REDIS_HOST: localhost
+      REDIS_PORT: "6379"
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=5s --health-timeout=5s --health-retries=10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s --health-timeout=5s --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.13"
+          enable-cache: true
+
+      - name: Cache pre-commit hook environments
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml') }}
+
+      - run: echo "JWT_SECRET_KEY=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+
+      - run: .github/scripts/check_template_variant.sh "$VARIANT"
+        env:
+          VARIANT: ${{ matrix.variant }}

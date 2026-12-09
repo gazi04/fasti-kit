@@ -11,11 +11,17 @@ import typer
 from typer.testing import CliRunner
 
 from scripts._boilerplate import (
+    Reference,
     _pyproject_lists,
     format_paths,
+    model_references,
+    parse_fields,
+    plural_name,
+    pluralize,
     register_model,
     register_pyproject,
     register_router,
+    resolve_reference,
     update_init,
 )
 from scripts.create_all import generate_all
@@ -24,7 +30,10 @@ from scripts.create_domain import DOMAIN_LAYERS, generate_domain
 from scripts.create_entity import create_entity
 from scripts.create_factory import generate_factory
 from scripts.create_migration import _check_domain_registered, _lint_migration_file
+from scripts.create_model import generate_model
 from scripts.create_repository import generate_repository
+from scripts.create_route import create_route, generate_route
+from scripts.create_service import generate_service
 from scripts.create_test import generate_test
 
 REPO = Path(__file__).resolve().parents[1]
@@ -116,7 +125,7 @@ def test_generate_test_writes_new_domain_file(tmp_path, monkeypatch):
 
     assert "async def test_widget_repository_add_and_get(db) -> None:" in content
     assert "async def test_widget_service_force_delete(db) -> None:" in content
-    assert "async def test_widget_route_create_requires_token(client)" in content
+    assert "async def test_widget_route_create_requires_token(client, db)" in content
     assert "from core.factories.widget_factory import (" in content
     assert Path("core/factories/widget_factory.py").exists()
 
@@ -344,3 +353,325 @@ def test_lint_migration_file_clean_migration_has_no_warnings():
         'nullable=False, server_default=""))'
     )
     assert _lint_migration_file(content) == []
+
+
+@pytest.mark.parametrize(
+    ("singular", "plural"),
+    [
+        ("product", "products"),
+        ("category", "categories"),
+        ("key", "keys"),
+        ("status", "statuses"),
+        ("address", "addresses"),
+        ("box", "boxes"),
+        ("branch", "branches"),
+        ("dish", "dishes"),
+        ("analysis", "analyses"),
+        ("person", "people"),
+        ("news", "news"),
+        ("order_item", "order_items"),
+        ("sales_person", "sales_people"),
+    ],
+)
+def test_pluralize(singular, plural):
+    assert pluralize(singular) == plural
+
+
+def test_plural_name_uses_the_override_as_snake_case():
+    assert plural_name("staff", None) == "staffs"
+    assert plural_name("staff", "StaffMembers") == "staff_members"
+
+
+@pytest.mark.parametrize("override", ["2x", "staff members!", ""])
+def test_plural_name_rejects_an_override_that_is_not_an_identifier(override):
+    with pytest.raises(ValueError):
+        plural_name("staff", override)
+
+
+@pytest.mark.parametrize(
+    ("plural", "table"), [(None, "categories"), ("kinds", "kinds")]
+)
+def test_generate_model_names_the_table_after_the_plural(project, plural, table):
+    generate_domain("shop")
+    generate_model("shop", "category", "title:str", plural)
+
+    content = (project / "shop/models/category_model.py").read_text()
+    assert f'__tablename__ = "{table}"' in content
+
+
+@pytest.mark.parametrize(
+    ("plural", "prefix", "list_function"),
+    [
+        (None, "categories", "list_categories"),
+        ("staff_members", "staff-members", "list_staff_members"),
+    ],
+)
+def test_generate_route_uses_the_plural_for_url_and_list(
+    project, plural, prefix, list_function
+):
+    generate_domain("shop")
+    generate_route("shop", "category", plural=plural)
+
+    content = (project / "shop/routes/category_router.py").read_text()
+    assert f'APIRouter(prefix="/{prefix}"' in content
+    assert f"async def {list_function}(" in content
+
+
+def test_create_route_reports_an_invalid_plural(project):
+    generate_domain("shop")
+    app = typer.Typer()
+    app.command()(create_route)
+
+    result = CliRunner().invoke(app, ["-d", "shop", "-n", "category", "-p", "2x"])
+
+    assert result.exit_code == 1
+    assert "Plural '2x'" in result.output
+    assert not (project / "shop/routes/category_router.py").exists()
+
+
+def test_generate_test_uses_the_prefix_of_the_existing_route(project):
+    generate_domain("shop")
+    generate_route("shop", "category", plural="kinds")
+    generate_test("shop", "category")
+
+    content = (project / "tests/test_shop_domain.py").read_text()
+    assert "{API_V1_PREFIX}/kinds" in content
+    assert "categories" not in content
+
+
+def test_generate_test_falls_back_to_the_rules_without_a_route(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    generate_test("scratch", "category")
+
+    content = Path("tests/test_scratch_domain.py").read_text()
+    assert "{API_V1_PREFIX}/categories" in content
+
+
+def test_generate_all_checks_the_plural_before_writing_anything(project):
+    with pytest.raises(ValueError):
+        generate_all("shop", "box", "title:str", "2x")
+
+    assert not (project / "shop").exists()
+
+
+@pytest.fixture
+def shop(project) -> Path:
+    for name in ("user/models/user_model.py", "core/factories/user_factory.py"):
+        target = project / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(REPO / name, target)
+    format_paths(generate_all("shop", "category", "name:str"))
+    return project
+
+
+def test_parse_fields_reads_a_foreign_key():
+    [same_domain, other_domain] = parse_fields(
+        "category_id:fk:category, owner_id:fk:user.user"
+    )
+
+    assert same_domain["type"] == "fk"
+    assert same_domain["references"] == "category"
+    assert same_domain["py_type"] == "uuid.UUID"
+    assert other_domain["references"] == "user.user"
+
+
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    [
+        ("category_id:fk", "needs the entity"),
+        ("category_id:fk:", "needs the entity"),
+        ("category_id:fk:category=x", "can't have a default"),
+        ("title:str:extra", "too many ':'"),
+    ],
+)
+def test_parse_fields_rejects_malformed_foreign_keys(fields, message):
+    with pytest.raises(ValueError, match=message):
+        parse_fields(fields)
+
+
+def test_resolve_reference_reads_the_table_from_the_parent_model(shop):
+    assert resolve_reference("shop", "product", "category") == Reference(
+        "shop", "category", "categories"
+    )
+    assert resolve_reference("shop", "note", "user.user") == Reference(
+        "user", "user", "users"
+    )
+
+
+def test_resolve_reference_follows_a_plural_override(project):
+    generate_model("shop", "category", "name:str", "kinds")
+
+    assert resolve_reference("shop", "product", "category").table == "kinds"
+
+
+@pytest.mark.parametrize(
+    ("snake", "target", "message"),
+    [
+        ("product", "brand", "generate it first"),
+        ("product", "other.category", "generate it first"),
+        ("category", "category", "can't reference itself"),
+    ],
+)
+def test_resolve_reference_rejects_unusable_targets(shop, snake, target, message):
+    with pytest.raises(ValueError, match=message):
+        resolve_reference("shop", snake, target)
+
+
+def test_generate_model_writes_an_indexed_foreign_key(shop):
+    generate_model("shop", "product", "title:str,category_id:fk:category")
+
+    content = (shop / "shop/models/product_model.py").read_text()
+    assert (
+        "category_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), "
+        'ForeignKey("categories.id"), index=True)'
+    ) in content
+    assert "from sqlalchemy import Boolean, DateTime, ForeignKey, String" in content
+
+
+def test_model_references_reads_a_formatted_model(shop):
+    format_paths(generate_all("shop", "product", "category_id:fk:category"))
+    format_paths(generate_model("shop", "note", "owner_id:fk:user.user"))
+
+    assert model_references("shop", "product") == {
+        "category_id": Reference("shop", "category", "categories")
+    }
+    assert model_references("shop", "note") == {
+        "owner_id": Reference("user", "user", "users")
+    }
+    assert model_references("shop", "category") == {}
+
+
+def test_generate_repository_maps_foreign_key_errors_and_filters_the_list(project):
+    generate_repository("shop", "product", "title:str,category_id:fk:category")
+
+    content = (project / "shop/repositories/product_repository.py").read_text()
+    assert (
+        "self, params: CursorParams | None = None, *, category_id: UUID | None = None"
+        in content
+    )
+    assert "query = query.where(ProductModel.category_id == category_id)" in content
+    assert (
+        'BadRequestError(\n                    "Product refers to a record that does not exist"'
+        in content
+    )
+    assert "await self._delete_or_raise(record)" in content
+    assert '"Product is still referenced by other records"' in content
+
+
+def test_generate_repository_without_foreign_keys_keeps_the_plain_list(project):
+    generate_repository("shop", "category", "name:str")
+
+    content = (project / "shop/repositories/category_repository.py").read_text()
+    assert (
+        "self, params: CursorParams | None = None\n    ) -> CursorPage[Category]:"
+        in content
+    )
+    assert "async def _delete_or_raise(self, model: CategoryModel) -> None:" in content
+
+
+def test_generate_service_and_route_pass_the_list_filter(project):
+    generate_service("shop", "product", "category_id:fk:category")
+    generate_route("shop", "product", "category_id:fk:category")
+
+    service = (project / "shop/services/product_service.py").read_text()
+    route = (project / "shop/routes/product_router.py").read_text()
+    assert "return await self.repo.list(params, category_id=category_id)" in service
+    assert "    category_id: UUID | None = None,\n" in route
+    assert "return await service.list(params, category_id=category_id)" in route
+
+
+def test_generate_factory_persists_the_parent_first(shop):
+    format_paths(generate_all("shop", "product", "category_id:fk:category"))
+
+    generate_factory("shop", "product")
+
+    product = (shop / "core/factories/product_factory.py").read_text()
+    category = (shop / "core/factories/category_factory.py").read_text()
+    assert "from core.factories.category_factory import persist_category" in product
+    assert (
+        "CreateProductRequestFactory.build(category_id=(await persist_category(db)).id)"
+        in product
+    )
+    assert "async def persist_category(db: AsyncSession) -> Category:" in category
+    assert "return CreateCategoryRequestFactory.build()" in category
+
+
+def test_generate_factory_keeps_a_hand_written_persist_helper(shop):
+    user_factory = shop / "core/factories/user_factory.py"
+    before = user_factory.read_text()
+    format_paths(generate_all("shop", "note", "owner_id:fk:user.user"))
+
+    generate_factory("shop", "note")
+
+    assert user_factory.read_text() == before
+    assert (
+        "from core.factories.user_factory import persist_user"
+        in (shop / "core/factories/note_factory.py").read_text()
+    )
+
+
+def test_generate_factory_adds_helpers_to_an_older_factory(project):
+    generate_factory("shop", "category")
+    path = project / "core/factories/category_factory.py"
+    path.write_text(path.read_text().split("\n\n\nasync def")[0] + "\n")
+
+    generate_factory("shop", "category")
+
+    assert _defined_names(path) >= {
+        "category_create_request",
+        "category_update_request",
+        "persist_category",
+    }
+
+
+def test_generate_test_covers_foreign_keys(shop):
+    format_paths(generate_all("shop", "product", "category_id:fk:category"))
+    format_paths(generate_all("shop", "note", "owner_id:fk:user.user"))
+
+    generate_test("shop", "product")
+    generate_test("shop", "note")
+
+    content = (shop / "tests/test_shop_domain.py").read_text()
+    assert "async def test_product_route_create_rejects_unknown_category_id(" in content
+    assert "async def test_product_route_list_filters_by_category_id(" in content
+    assert (
+        "async def test_product_category_id_blocks_force_deleting_the_category("
+        in content
+    )
+    assert "async def test_note_route_list_filters_by_owner_id(" in content
+    assert "blocks_force_deleting_the_user" not in content
+    assert (
+        "from shop.repositories.category_repository import CategoryRepository"
+        in content
+    )
+
+
+def test_generated_foreign_key_code_is_lint_clean(shop):
+    paths = generate_all("shop", "product", "title:str,category_id:fk:category")
+    paths += generate_test("shop", "product")
+    format_paths(paths)
+
+    for args in (["check"], ["format", "--check"]):
+        result = subprocess.run(  # noqa: S603
+            [sys.executable, "-m", "ruff", *args, "shop", "core", "tests"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_generate_all_with_a_foreign_key_is_idempotent(shop):
+    format_paths(generate_all("shop", "product", "category_id:fk:category"))
+    first = _snapshot(shop)
+
+    format_paths(generate_all("shop", "product", "category_id:fk:category"))
+
+    assert _snapshot(shop) == first
+
+
+def test_generate_all_checks_references_before_writing_anything(project):
+    with pytest.raises(ValueError, match="generate it first"):
+        generate_all("blog", "post", "title:str,author_id:fk:writer")
+
+    assert not (project / "blog").exists()

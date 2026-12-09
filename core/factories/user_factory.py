@@ -1,9 +1,13 @@
+import secrets
 import uuid
 
 from polyfactory import Ignore
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.factories.base import BasePydanticFactory, BaseSQLAlchemyFactory
+from user.entities import User
 from user.models import UserModel
+from user.repositories import UserRepository
 from user.schemas import CreateUserRequest, UpdateUserRequest
 
 
@@ -49,3 +53,11 @@ class UserModelFactory(BaseSQLAlchemyFactory[UserModel]):
     @classmethod
     def email(cls) -> str:
         return make_email()
+
+
+async def persist_user(db: AsyncSession) -> User:
+    return await UserRepository(db).add(
+        full_name="Factory User",
+        email=make_email(),
+        password_hash=secrets.token_hex(16),
+    )

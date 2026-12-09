@@ -2,6 +2,7 @@ import logging
 from collections.abc import AsyncGenerator, Callable
 from contextlib import AbstractContextManager, asynccontextmanager, nullcontext
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import (
     AsyncAttrs,
     AsyncEngine,
@@ -22,6 +23,8 @@ from core.replica.routing import (
 # % endif
 
 logger = logging.getLogger(__name__)
+
+FOREIGN_KEY_VIOLATION = "23503"
 
 
 class AppSession(AsyncSession):
@@ -79,6 +82,10 @@ async def transaction(db: AsyncSession) -> AsyncGenerator[None]:
     except Exception:
         await db.rollback()
         raise
+
+
+def is_foreign_key_violation(err: IntegrityError) -> bool:
+    return getattr(err.orig, "sqlstate", None) == FOREIGN_KEY_VIOLATION
 
 
 async def dispose_engines() -> None:

@@ -9,9 +9,41 @@ BIN="$REPO/.venv/bin"
 PY="$BIN/python"
 WORK="$(mktemp -d)"
 TMP="$WORK/project"
-trap 'rm -rf "$WORK"' EXIT
+GENERATED_TABLES="products categories"
 
 step() { printf '\n==> %s\n' "$1"; }
+
+drop_generated_tables() {
+  (cd "$REPO" && "$PY" - $GENERATED_TABLES <<'PY'
+import asyncio
+import sys
+
+import asyncpg
+
+from core.setting import get_settings
+from tests.isolation_plugin import _test_database_url
+
+
+async def main(tables: list[str]) -> None:
+    url = _test_database_url(get_settings().database_url).replace("+asyncpg", "")
+    conn = await asyncpg.connect(url)
+    try:
+        for table in tables:
+            await conn.execute(f'DROP TABLE IF EXISTS "{table}" CASCADE')
+    finally:
+        await conn.close()
+
+
+asyncio.run(main(sys.argv[1:]))
+PY
+  )
+}
+
+cleanup() {
+  drop_generated_tables || true
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
 
 step "Copy project to $TMP"
 mkdir -p "$TMP"
@@ -25,9 +57,12 @@ done
 cd "$TMP"
 export PYTHONPATH="$TMP"
 
-step "Generate shop/product"
+PRODUCT_FIELDS="title:str,price:float,category_id:fk:category"
+
+step "Generate shop/category and shop/product, which points at it"
 "$PY" -m scripts.create_domain -d shop
-"$PY" -m scripts.create_all -d shop -n product -f "title:str,price:float"
+"$PY" -m scripts.create_all -d shop -n category -f "name:str"
+"$PY" -m scripts.create_all -d shop -n product -f "$PRODUCT_FIELDS"
 
 step "App imports and mounts the generated routes"
 "$PY" - <<'PY'
@@ -35,11 +70,16 @@ import main
 
 paths = set(main.app.openapi()["paths"])
 expected = {
+    "/api/v1/categories",
+    "/api/v1/categories/{id}",
     "/api/v1/products",
     "/api/v1/products/{id}",
 }
 missing = expected - paths
 assert not missing, f"routes not mounted: {sorted(missing)}"
+
+list_params = main.app.openapi()["paths"]["/api/v1/products"]["get"]["parameters"]
+assert "category_id" in {p["name"] for p in list_params}, "no category_id list filter"
 PY
 
 step "Wiring only touched the expected lines"
@@ -54,7 +94,11 @@ for name, removed in expected_removed.items():
     diff = list(difflib.unified_diff(before, after, lineterm="", n=0))
     added = [l for l in diff if l.startswith("+") and not l.startswith("+++")]
     gone = [l for l in diff if l.startswith("-") and not l.startswith("---")]
-    assert added and all("shop" in l or "product" in l for l in added), f"{name}: unexpected {added}"
+    assert added and all(
+        l[1:].strip() in {"(", ")"}
+        or any(word in l.lower() for word in ("shop", "product", "categor"))
+        for l in added
+    ), f"{name}: unexpected {added}"
     assert len(gone) == removed, f"{name}: expected {removed} replaced lines, got {gone}"
 PY
 rm pyproject.toml.orig core/models.py.orig core/api_versions.py.orig
@@ -67,11 +111,14 @@ step "ruff, pyright, import-linter, deptry"
 "$BIN/deptry" .
 
 step "Generated tests pass"
+drop_generated_tables
+"$PY" -m scripts.create_test -d shop -n category
 "$PY" -m scripts.create_test -d shop -n product
 
 step "Re-running create-all changes nothing"
 cp -a "$TMP" "$WORK/snapshot"
-"$PY" -m scripts.create_all -d shop -n product -f "title:str,price:float"
+"$PY" -m scripts.create_all -d shop -n category -f "name:str"
+"$PY" -m scripts.create_all -d shop -n product -f "$PRODUCT_FIELDS"
 diff -r --no-dereference -x __pycache__ -x .ruff_cache -x .pytest_cache "$WORK/snapshot" "$TMP"
 
 step "Scaffolding smoke test passed"

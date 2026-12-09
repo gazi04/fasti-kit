@@ -3,6 +3,7 @@ from pathlib import Path
 import typer
 
 from scripts._boilerplate import (
+    FIELDS_HELP,
     ask_domain,
     ask_fields,
     ask_name,
@@ -38,7 +39,18 @@ def generate_repository(domain: str, name: str, fields: str = "") -> list[Path]:
         to_entity_fields = "# TODO: map domain-specific fields here (e.g. name=model.name)\n            "
 
     uuid_import = (
-        "import uuid\n" if any(f["type"] == "uuid" for f in parsed_fields) else ""
+        "import uuid\n"
+        if any(f["type"] in {"uuid", "fk"} for f in parsed_fields)
+        else ""
+    )
+    filters = [f["name"] for f in parsed_fields if f["type"] == "fk"]
+    list_filters = "".join(f", {name}: UUID | None = None" for name in filters)
+    list_keywords = ", *" + list_filters if filters else ""
+    list_wheres = "".join(
+        f"""
+        if {name} is not None:
+            query = query.where({pascal}Model.{name} == {name})"""
+        for name in filters
     )
 
     layer_dir = Path(domain) / "repositories"
@@ -52,8 +64,8 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.database import transaction
-from core.exception import ConflictError
+from core.database import is_foreign_key_violation, transaction
+from core.exception import BadRequestError, ConflictError
 from {domain}.entities.{snake} import {pascal}
 from {domain}.models import {pascal}Model
 
@@ -107,16 +119,16 @@ class {pascal}Repository:
             if record is None:
                 return None
 
-            await self.db.delete(record)
-            await self.db.flush()
+            await self._delete_or_raise(record)
             return self._to_entity(record)
 
-    async def list(self, params: CursorParams | None = None) -> CursorPage[{pascal}]:
+    async def list(
+        self, params: CursorParams | None = None{list_keywords}
+    ) -> CursorPage[{pascal}]:
+        query = select({pascal}Model){list_wheres}
         return await apaginate(
             self.db,
-            select({pascal}Model).order_by(
-                {pascal}Model.created_at.desc(), {pascal}Model.id.desc()
-            ),
+            query.order_by({pascal}Model.created_at.desc(), {pascal}Model.id.desc()),
             params=params or CursorParams(),
             transformer=lambda models: [self._to_entity(model) for model in models],
         )
@@ -127,7 +139,22 @@ class {pascal}Repository:
                 self.db.add(model)
             await self.db.flush()
         except IntegrityError as err:
+            if is_foreign_key_violation(err):
+                raise BadRequestError(
+                    "{pascal} refers to a record that does not exist"
+                ) from err
             raise ConflictError("{pascal} violates a uniqueness constraint") from err
+
+    async def _delete_or_raise(self, model: {pascal}Model) -> None:
+        try:
+            await self.db.delete(model)
+            await self.db.flush()
+        except IntegrityError as err:
+            if is_foreign_key_violation(err):
+                raise ConflictError(
+                    "{pascal} is still referenced by other records"
+                ) from err
+            raise
 
     @staticmethod
     def _to_entity(model: {pascal}Model) -> {pascal}:
@@ -153,9 +180,7 @@ def create_repository(
     name: str | None = typer.Option(
         None, "--name", "-n", help="Entity/Repository name"
     ),
-    fields: str | None = typer.Option(
-        None, "--fields", "-f", help="Fields: name:str,price:float"
-    ),
+    fields: str | None = typer.Option(None, "--fields", "-f", help=FIELDS_HELP),
 ) -> None:
     """Scaffold a new repository interactively or via CLI flags."""
     domain = ask_domain(domain)

@@ -3,6 +3,7 @@ from pathlib import Path
 import typer
 
 from scripts._boilerplate import (
+    FIELDS_HELP,
     ask_domain,
     ask_fields,
     ask_name,
@@ -53,9 +54,7 @@ def create_entity(
         None, "--domain", "-d", help="Target domain folder"
     ),
     name: str | None = typer.Option(None, "--name", "-n", help="Entity name"),
-    fields: str | None = typer.Option(
-        None, "--fields", "-f", help="Fields: name:str,price:float"
-    ),
+    fields: str | None = typer.Option(None, "--fields", "-f", help=FIELDS_HELP),
 ) -> None:
     """Scaffold a new entity interactively or via CLI flags."""
     domain = ask_domain(domain)

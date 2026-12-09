@@ -3,6 +3,9 @@ from pathlib import Path
 import typer
 
 from scripts._boilerplate import (
+    FIELDS_HELP,
+    PLURAL_HELP,
+    Reference,
     ask_domain,
     ask_fields,
     ask_name,
@@ -10,9 +13,10 @@ from scripts._boilerplate import (
     console,
     format_paths,
     parse_fields,
-    pluralize,
+    plural_name,
     require_domain,
     resolve_names,
+    resolve_references,
     update_init,
     write_new_file,
 )
@@ -20,24 +24,34 @@ from scripts._boilerplate import (
 _BASE_COLUMN_TYPES = {"Boolean", "DateTime"}
 
 
-def generate_model(domain: str, name: str, fields: str = "") -> list[Path]:
+def _column(field: dict, references: dict[str, Reference]) -> str:
+    head = f"{field['name']}: Mapped[{field['py_type']}] = mapped_column("
+    if field["type"] == "fk":
+        table = references[field["name"]].table
+        return f'{head}{field["sqla_type"]}, ForeignKey("{table}.id"), index=True)'
+    default = f", default={field['default']}" if field["default"] else ""
+    return f"{head}{field['sqla_type']}{default})"
+
+
+def generate_model(
+    domain: str, name: str, fields: str = "", plural: str | None = None
+) -> list[Path]:
     snake, pascal = resolve_names(domain, name)
-    table_name = pluralize(snake)
+    table_name = plural_name(snake, plural)
     parsed_fields = parse_fields(fields)
+    references = resolve_references(domain, snake, parsed_fields)
 
     model_fields = "\n    ".join(
-        [
-            f"{f['name']}: Mapped[{f['py_type']}] = mapped_column({f['sqla_type']}"
-            f"{', default=' + f['default'] if f['default'] else ''})"
-            for f in parsed_fields
-        ]
+        [_column(field, references) for field in parsed_fields]
     )
     if not model_fields:
         model_fields = "# TODO: add domain-specific columns here"
 
     column_types = _BASE_COLUMN_TYPES | {
-        f["sqla_type"] for f in parsed_fields if f["type"] != "uuid"
+        f["sqla_type"] for f in parsed_fields if f["type"] not in {"uuid", "fk"}
     }
+    if references:
+        column_types.add("ForeignKey")
 
     layer_dir = Path(domain) / "models"
     file_path = layer_dir / f"{snake}_model.py"
@@ -81,9 +95,8 @@ def create_model(
         None, "--domain", "-d", help="Target domain folder"
     ),
     name: str | None = typer.Option(None, "--name", "-n", help="Entity/Model name"),
-    fields: str | None = typer.Option(
-        None, "--fields", "-f", help="Fields: name:str,price:float"
-    ),
+    fields: str | None = typer.Option(None, "--fields", "-f", help=FIELDS_HELP),
+    plural: str | None = typer.Option(None, "--plural", "-p", help=PLURAL_HELP),
 ) -> None:
     """Scaffold a new ORM model interactively or via CLI flags."""
     domain = ask_domain(domain)
@@ -92,7 +105,7 @@ def create_model(
 
     with cli_errors():
         require_domain(domain)
-        paths = generate_model(domain, name, fields)
+        paths = generate_model(domain, name, fields, plural)
 
     format_paths(paths)
     console.print(

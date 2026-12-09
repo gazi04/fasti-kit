@@ -3,11 +3,13 @@ from pathlib import Path
 import typer
 
 from scripts._boilerplate import (
+    FIELDS_HELP,
     ask_domain,
     ask_name,
     cli_errors,
     console,
     format_paths,
+    parse_fields,
     require_domain,
     resolve_names,
     update_init,
@@ -17,6 +19,10 @@ from scripts._boilerplate import (
 
 def generate_service(domain: str, name: str, fields: str = "") -> list[Path]:
     snake, pascal = resolve_names(domain, name)
+    filters = [f["name"] for f in parse_fields(fields) if f["type"] == "fk"]
+    list_keywords = "".join(f", {n}: UUID | None = None" for n in filters)
+    list_keywords = ", *" + list_keywords if filters else ""
+    list_args = "".join(f", {n}={n}" for n in filters)
 
     layer_dir = Path(domain) / "services"
     file_path = layer_dir / f"{snake}_service.py"
@@ -65,8 +71,10 @@ class {pascal}Service:
 
         return record
 
-    async def list(self, params: CursorParams | None = None) -> CursorPage[{pascal}]:
-        return await self.repo.list(params)
+    async def list(
+        self, params: CursorParams | None = None{list_keywords}
+    ) -> CursorPage[{pascal}]:
+        return await self.repo.list(params{list_args})
 """
 
     write_new_file(file_path, template)
@@ -82,7 +90,10 @@ def create_service(
     ),
     name: str | None = typer.Option(None, "--name", "-n", help="Entity/Service name"),
     fields: str | None = typer.Option(
-        None, "--fields", "-f", help="Ignored for services, kept for CLI consistency"
+        None,
+        "--fields",
+        "-f",
+        help=f"{FIELDS_HELP}. Only the fk fields matter here: they become list filters",
     ),
 ) -> None:
     """Scaffold a new service interactively or via CLI flags."""
@@ -91,7 +102,7 @@ def create_service(
 
     with cli_errors():
         require_domain(domain)
-        paths = generate_service(domain, name)
+        paths = generate_service(domain, name, fields or "")
 
     format_paths(paths)
     console.print(

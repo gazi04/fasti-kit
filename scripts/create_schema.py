@@ -3,6 +3,7 @@ from pathlib import Path
 import typer
 
 from scripts._boilerplate import (
+    FIELDS_HELP,
     ask_domain,
     ask_fields,
     ask_name,
@@ -83,9 +84,7 @@ def create_schema(
         None, "--domain", "-d", help="Target domain folder"
     ),
     name: str | None = typer.Option(None, "--name", "-n", help="Entity/Schema name"),
-    fields: str | None = typer.Option(
-        None, "--fields", "-f", help="Fields: name:str,price:float"
-    ),
+    fields: str | None = typer.Option(None, "--fields", "-f", help=FIELDS_HELP),
 ) -> None:
     """Scaffold new schemas interactively or via CLI flags."""
     domain = ask_domain(domain)

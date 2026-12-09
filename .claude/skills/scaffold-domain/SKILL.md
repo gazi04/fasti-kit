@@ -9,7 +9,7 @@ The `uv run create-domain`/`uv run create-all` CLI (see `scripts/`) generates a 
 
 ## Process
 
-1. **Ask/confirm scope if not given**: domain name (lowercase snake_case, not one of `alembic`, `core`, `docs`, `main`, `scripts`, `tests`), first entity name + fields (`name:type` pairs, e.g. `price:float,is_active:bool=True` — see `scripts/_boilerplate.py`'s `parse_fields` for supported types: `str`, `int`, `float`, `bool`, `uuid`).
+1. **Ask/confirm scope if not given**: domain name (lowercase snake_case, not one of `alembic`, `core`, `docs`, `main`, `scripts`, `tests`), first entity name + fields (`name:type` pairs, e.g. `price:float,is_active:bool=True` — see `scripts/_boilerplate.py`'s `parse_fields` for supported types: `str`, `int`, `float`, `bool`, `uuid`, and `fk:<entity>` / `fk:<domain>.<entity>` for a foreign key, e.g. `category_id:fk:category`, `owner_id:fk:user.user`). A foreign key's parent must already have a model, so generate parents first; `create-all` refuses otherwise and writes nothing.
 2. **Generate** (flags only — the commands take no positional args):
    ```bash
    uv run create-domain -d <domain>
@@ -36,9 +36,10 @@ The `uv run create-domain`/`uv run create-all` CLI (see `scripts/`) generates a 
 
 ## What the generated code already does
 
-- Routes, resource-style under the plural entity name (e.g. `/products`): `POST /products`, `GET /products/{id}`, `PATCH /products/{id}`, `DELETE /products/{id}`, cursor-paginated `GET /products`. Create/update/delete require an access token via `auth.token_required`; get/list are public. Tighten with `require_scopes(...)` from `auth/dependencies.py` if the domain needs it.
+- Routes, resource-style under the plural entity name (e.g. `/products`, `/categories`; pass `--plural` to `create-all` for a noun the English rules get wrong, e.g. `--plural quizzes`): `POST /products`, `GET /products/{id}`, `PATCH /products/{id}`, `DELETE /products/{id}`, cursor-paginated `GET /products`. Create/update/delete require an access token via `auth.token_required`; get/list are public. Tighten with `require_scopes(...)` from `auth/dependencies.py` if the domain needs it.
 - Routes get the service from `<domain>/dependencies.py` (`get_<entity>_service`), never by constructing `Service(Repository(db))` inline.
 - Repositories wrap each write, and the read it depends on, in `async with transaction(self.db):`, and flush through `_flush_or_raise`.
+- Foreign keys: an indexed `ForeignKey("<parent table>.id")` column with no `ondelete`, a `?<fk>=` filter on the list route, a 400 for a parent that doesn't exist and a 409 when force-deleting a parent that still has children. Optional and self-referencing relations are hand-edits.
 
 ## Common follow-ups (do only if asked)
 

@@ -394,7 +394,24 @@ Generated routes are resource-style, named after the plural entity (the same nam
 its table): `POST /products`, `GET /products/{id}`, `PATCH /products/{id}`,
 `DELETE /products/{id}` and a cursor-paginated `GET /products`. The HTTP method carries
 the action, so paths never contain verbs. Create, update and delete require an access
-token.
+token. The plural follows English rules (`category` → `/categories`, `person` → `/people`);
+for a word they get wrong, pass it yourself: `create-all -d shop -n quiz --plural quizzes`.
+
+A field of type `fk` points at another entity. Generate the parent first:
+
+```bash
+uv run create-all -d shop -n category -f "name:str"
+uv run create-all -d shop -n product -f "title:str,category_id:fk:category"
+uv run create-all -d notes -n note -f "body:str,owner_id:fk:user.user"   # <domain>.<entity> for another domain
+```
+
+The column gets an index and a foreign key to the parent's table, and `GET /products`
+takes a `?category_id=` filter. A create or update that names a parent that doesn't
+exist returns 400. Deleting a parent that still has children returns 409, because the
+foreign key has no `ondelete`. If children should go with their parent, add
+`ondelete="CASCADE"` to the `ForeignKey(...)` in the model before generating the migration.
+The column is required. Optional relations and an entity that points at itself aren't
+generated; add those to the model by hand.
 
 Each layer also has its own command, for adding one piece to an existing domain:
 `create-entity`, `create-model`, `create-repository`, `create-schema`, `create-service`,
@@ -416,6 +433,11 @@ For test scaffolding:
 uv run create-factory -d billing -n invoice   # polyfactory Create/Update request factories
 uv run create-test -d billing -n invoice      # repository, service and route tests, run right away
 ```
+
+Each factory module also gets `persist_<entity>(db)`, `<entity>_create_request(db)` and
+`<entity>_update_request(db)`, which save the parent rows a foreign key needs first. The
+generated tests use them, and test the 400, the 409 and the list filter for each
+foreign key.
 
 `just scaffold-smoke` (also run in CI) generates a throwaway domain in a temp copy of the
 project and checks that it boots, passes ruff, pyright, import-linter and deptry, that its

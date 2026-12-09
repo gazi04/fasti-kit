@@ -5,6 +5,7 @@ import sys
 import tomllib
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -25,13 +26,21 @@ _IDENTIFIER = re.compile(r"^[a-z][a-z0-9_]*$")
 
 RESERVED_DOMAINS = {"alembic", "core", "docs", "main", "scripts", "tests"}
 
+PLURAL_HELP = (
+    "Plural for the table and URL when the English rules get it wrong, e.g. people"
+)
+
 TYPE_MAPPING = {
     "str": {"py": "str", "sqla": "String", "pydantic": "str"},
     "int": {"py": "int", "sqla": "Integer", "pydantic": "int"},
     "float": {"py": "float", "sqla": "Float", "pydantic": "float"},
     "bool": {"py": "bool", "sqla": "Boolean", "pydantic": "bool"},
     "uuid": {"py": "uuid.UUID", "sqla": "UUID(as_uuid=True)", "pydantic": "uuid.UUID"},
+    "fk": {"py": "uuid.UUID", "sqla": "UUID(as_uuid=True)", "pydantic": "uuid.UUID"},
 }
+
+FIELD_TYPES_HINT = "str, int, float, bool, uuid, fk:<entity> or fk:<domain>.<entity>"
+FIELDS_HELP = "Fields: title:str,price:float,category_id:fk:category"
 
 MODELS_MANIFEST = Path("core/models.py")
 API_VERSIONS = Path("core/api_versions.py")
@@ -53,17 +62,27 @@ def parse_fields(fields_str: str) -> list[dict[str, Any]]:
         if "=" in item:
             item, default_val = item.split("=", 1)
 
-        name, field_type = item.split(":")
-        name = name.strip()
+        name, field_type, *target = (part.strip() for part in item.split(":"))
 
         # Skip base fields to prevent duplicate initialization
         if name in ["id", "created_at", "updated_at", "is_active"]:
             continue
 
+        if field_type == "fk":
+            if len(target) != 1 or not target[0]:
+                raise ValueError(
+                    f"'{name}:fk' needs the entity it points at, e.g. {name}:fk:category"
+                )
+            if default_val is not None:
+                raise ValueError(f"'{name}' is a foreign key and can't have a default.")
+        elif target:
+            raise ValueError(f"'{item}' has too many ':' parts; use name:type.")
+
         parsed.append(
             {
                 "name": name,
-                "type": field_type.strip(),
+                "type": field_type,
+                "references": target[0] if field_type == "fk" else None,
                 "default": default_val.strip() if default_val else None,
                 "py_type": TYPE_MAPPING.get(field_type.strip(), TYPE_MAPPING["str"])[
                     "py"
@@ -74,6 +93,102 @@ def parse_fields(fields_str: str) -> list[dict[str, Any]]:
             }
         )
     return parsed
+
+
+@dataclass(frozen=True)
+class Reference:
+    domain: str
+    entity: str
+    table: str
+
+    @property
+    def pascal(self) -> str:
+        return to_pascal_case(self.entity)
+
+
+def _table_name(model_file: Path) -> str | None:
+    for node in ast.walk(ast.parse(model_file.read_text())):
+        if (
+            isinstance(node, ast.Assign)
+            and any(
+                isinstance(t, ast.Name) and t.id == "__tablename__"
+                for t in node.targets
+            )
+            and isinstance(node.value, ast.Constant)
+            and isinstance(node.value.value, str)
+        ):
+            return node.value.value
+    return None
+
+
+def resolve_reference(domain: str, snake: str, target: str) -> Reference:
+    ref_domain, _, entity = target.rpartition(".")
+    ref_domain = ref_domain or domain
+    if (ref_domain, entity) == (domain, snake):
+        raise ValueError(
+            f"'{snake}' can't reference itself yet: a self-reference needs a "
+            "nullable column, so add it to the model by hand."
+        )
+
+    model_file = Path(ref_domain) / "models" / f"{entity}_model.py"
+    table = _table_name(model_file) if model_file.exists() else None
+    if table is None:
+        raise ValueError(
+            f"Foreign key target '{target}' has no model at {model_file}; "
+            f"generate it first, e.g. `uv run create-all -d {ref_domain} -n {entity}`."
+        )
+    return Reference(ref_domain, entity, table)
+
+
+def resolve_references(
+    domain: str, snake: str, fields: list[dict[str, Any]]
+) -> dict[str, Reference]:
+    return {
+        field["name"]: resolve_reference(domain, snake, field["references"])
+        for field in fields
+        if field["type"] == "fk"
+    }
+
+
+def _table_owners() -> dict[str, Reference]:
+    owners = {}
+    for model_file in Path().glob("*/models/*_model.py"):
+        table = _table_name(model_file)
+        if table is not None:
+            entity = model_file.stem.removesuffix("_model")
+            owners[table] = Reference(model_file.parts[0], entity, table)
+    return owners
+
+
+def _foreign_key_table(value: ast.expr | None) -> str | None:
+    if not isinstance(value, ast.Call):
+        return None
+    for arg in value.args:
+        if (
+            isinstance(arg, ast.Call)
+            and isinstance(arg.func, ast.Name)
+            and arg.func.id == "ForeignKey"
+            and arg.args
+            and isinstance(arg.args[0], ast.Constant)
+            and isinstance(arg.args[0].value, str)
+        ):
+            return arg.args[0].value.split(".", 1)[0]
+    return None
+
+
+def model_references(domain: str, snake: str) -> dict[str, Reference]:
+    model_file = Path(domain) / "models" / f"{snake}_model.py"
+    if not model_file.exists():
+        return {}
+
+    owners = _table_owners()
+    references = {}
+    for node in ast.walk(ast.parse(model_file.read_text())):
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            table = _foreign_key_table(node.value)
+            if table is not None and table in owners:
+                references[node.target.id] = owners[table]
+    return references
 
 
 def to_snake_case(name: str) -> str:
@@ -87,8 +202,60 @@ def to_pascal_case(name: str) -> str:
     return "".join(part.capitalize() for part in to_snake_case(name).split("_"))
 
 
-def pluralize(word: str) -> str:
-    return word if word.endswith("s") else f"{word}s"
+_UNCOUNTABLE = {
+    "data",
+    "equipment",
+    "feedback",
+    "information",
+    "metadata",
+    "news",
+    "series",
+    "sheep",
+    "software",
+    "species",
+}
+_IRREGULAR_PLURALS = {
+    "child": "children",
+    "foot": "feet",
+    "goose": "geese",
+    "man": "men",
+    "mouse": "mice",
+    "person": "people",
+    "tooth": "teeth",
+    "woman": "women",
+}
+_CONSONANT_Y = re.compile(r"[^aeiou]y$")
+_SIBILANT = re.compile(r"(s|x|z|ch|sh)$")
+
+
+def _pluralize_word(word: str) -> str:
+    if word in _UNCOUNTABLE:
+        return word
+    if word in _IRREGULAR_PLURALS:
+        return _IRREGULAR_PLURALS[word]
+    if _CONSONANT_Y.search(word):
+        return f"{word[:-1]}ies"
+    if word.endswith("is"):
+        return f"{word[:-2]}es"
+    if _SIBILANT.search(word):
+        return f"{word}es"
+    return f"{word}s"
+
+
+def pluralize(snake: str) -> str:
+    head, separator, last = snake.rpartition("_")
+    return f"{head}{separator}{_pluralize_word(last)}"
+
+
+def plural_name(snake: str, override: str | None = None) -> str:
+    if override is None:
+        return pluralize(snake)
+    plural = to_snake_case(override)
+    if not _IDENTIFIER.match(plural):
+        raise ValueError(
+            f"Plural '{override}' can't become a table or function name, e.g. use 'people'."
+        )
+    return plural
 
 
 def validate_domain(domain: str) -> None:
@@ -144,7 +311,7 @@ def ask_name(name: str | None, kind: str) -> str:
 def ask_fields(fields: str | None) -> str:
     if fields is not None:
         return fields
-    console.print("[dim]Supported types: str, int, float, bool, uuid[/dim]")
+    console.print(f"[dim]Supported types: {FIELD_TYPES_HINT}[/dim]")
     return Prompt.ask(
         "[bold blue]Enter fields[/bold blue] (e.g., title:str,price:float) or leave blank",
         default="",

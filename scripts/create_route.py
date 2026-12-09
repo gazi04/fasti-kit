@@ -3,12 +3,15 @@ from pathlib import Path
 import typer
 
 from scripts._boilerplate import (
+    FIELDS_HELP,
+    PLURAL_HELP,
     ask_domain,
     ask_name,
     cli_errors,
     console,
     format_paths,
-    pluralize,
+    parse_fields,
+    plural_name,
     require_domain,
     resolve_names,
     update_init,
@@ -16,10 +19,16 @@ from scripts._boilerplate import (
 )
 
 
-def generate_route(domain: str, name: str, fields: str = "") -> list[Path]:
+def generate_route(
+    domain: str, name: str, fields: str = "", plural: str | None = None
+) -> list[Path]:
     snake, pascal = resolve_names(domain, name)
     route_var = f"{snake}_router"
-    prefix = pluralize(snake).replace("_", "-")
+    plural_snake = plural_name(snake, plural)
+    prefix = plural_snake.replace("_", "-")
+    filters = [f["name"] for f in parse_fields(fields) if f["type"] == "fk"]
+    list_params = "".join(f"\n    {n}: UUID | None = None," for n in filters)
+    list_args = "".join(f", {n}={n}" for n in filters)
 
     layer_dir = Path(domain) / "routes"
     file_path = layer_dir / f"{route_var}.py"
@@ -86,11 +95,11 @@ async def delete_{snake}(
 
 
 @{route_var}.get("", response_model=CursorPage[{pascal}Response])
-async def list_{pluralize(snake)}(
-    params: CursorParams = Depends(),
+async def list_{plural_snake}(
+    params: CursorParams = Depends(),{list_params}
     service: {pascal}Service = Depends(get_{snake}_service),
 ) -> CursorPage[{pascal}]:
-    return await service.list(params)
+    return await service.list(params{list_args})
 """
 
     write_new_file(file_path, template)
@@ -104,8 +113,12 @@ def create_route(
     ),
     name: str | None = typer.Option(None, "--name", "-n", help="Entity/Route name"),
     fields: str | None = typer.Option(
-        None, "--fields", "-f", help="Ignored for routes, kept for CLI consistency"
+        None,
+        "--fields",
+        "-f",
+        help=f"{FIELDS_HELP}. Only the fk fields matter here: they become list filters",
     ),
+    plural: str | None = typer.Option(None, "--plural", "-p", help=PLURAL_HELP),
 ) -> None:
     """Scaffold a new route interactively or via CLI flags."""
     domain = ask_domain(domain)
@@ -113,7 +126,7 @@ def create_route(
 
     with cli_errors():
         require_domain(domain)
-        paths = generate_route(domain, name)
+        paths = generate_route(domain, name, fields or "", plural)
 
     format_paths(paths)
     console.print(

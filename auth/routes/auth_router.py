@@ -31,6 +31,12 @@ from core.openapi import problem_responses
 auth_router = APIRouter(prefix="/auth", tags=["Auth"])
 
 
+def _access_token(user_id: str, session: RefreshSession, scopes: list[str]) -> str:
+    return auth.create_access_token(
+        uid=user_id, scopes=scopes, data={"sid": str(session.id)}
+    )
+
+
 def _set_refresh_cookie(user_id: str, session: RefreshSession, response: Response):
     refresh_token = auth.create_refresh_token(
         uid=user_id,
@@ -50,7 +56,7 @@ async def login(
 ) -> LoginResponse:
     user, session = await service.login(data.email, data.password)
 
-    token = auth.create_access_token(uid=str(user.id), scopes=user.scope_list)
+    token = _access_token(str(user.id), session, user.scope_list)
     _set_refresh_cookie(str(user.id), session, response)
 
     return LoginResponse(access_token=token)
@@ -72,7 +78,7 @@ async def refresh(
 
     user, session = await service.refresh(UUID(payload.sub), *claims)
 
-    new_access_token = auth.create_access_token(uid=payload.sub, scopes=user.scope_list)
+    new_access_token = _access_token(payload.sub, session, user.scope_list)
     _set_refresh_cookie(payload.sub, session, response)
     return LoginResponse(access_token=new_access_token)
 

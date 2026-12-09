@@ -1,12 +1,14 @@
 from datetime import UTC, datetime
+from uuid import UUID
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, exists, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from auth.entities.auth_session import TokenRef
 from auth.entities.revoked_token import RevokedToken
+from auth.models.refresh_session_model import RefreshSessionModel
 from auth.models.revoked_token_model import RevokedTokenModel
 from core.database import transaction, use_primary
 from core.exception import ConflictError
@@ -30,6 +32,24 @@ class RevokedTokenRepository:
             )
 
         return result is not None
+
+    async def is_revoked(self, jti: str, session_id: UUID | None = None) -> bool:
+        checks = [
+            exists().where(
+                RevokedTokenModel.jti == jti,
+                RevokedTokenModel.expires_at > datetime.now(UTC),
+            )
+        ]
+        if session_id is not None:
+            checks.append(
+                exists().where(
+                    RefreshSessionModel.id == session_id,
+                    RefreshSessionModel.revoked_at.is_not(None),
+                )
+            )
+
+        with use_primary(self.db):
+            return bool(await self.db.scalar(select(or_(*checks))))
 
     async def list_active(self) -> list[TokenRef]:
         with use_primary(self.db):

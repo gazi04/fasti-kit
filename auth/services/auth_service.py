@@ -83,6 +83,7 @@ class AuthService:
             )
 
         await self.session_repo.revoke(session_id)
+        await self.blocklist.revoke_sessions([session_id])
         logger.warning(
             "Refresh token reuse detected, session revoked",
             extra={"user_id": str(user_id), "session_id": str(session_id)},
@@ -94,13 +95,18 @@ class AuthService:
         await self.account_repo.logout(
             session.user_id, session.tokens, session.refresh_session_id
         )
+        if session.refresh_session_id is not None:
+            await self.blocklist.revoke_sessions([session.refresh_session_id])
 
     async def close_account(self, user_id: UUID, tokens: Sequence[TokenRef]) -> None:
         await self.blocklist.revoke(tokens)
+        started = datetime.now(UTC)
         user = await self.account_repo.close_account(user_id, tokens)
 
         if user is None:
             raise EntityNotFoundError("User", str(user_id))
+
+        await self._block_sessions_revoked_since(started, user_id)
 
     async def verify_email(self, token: str) -> None:
         payload = await self._decode(
@@ -163,15 +169,22 @@ class AuthService:
         if user.pending_password_reset_jti != payload["jti"]:
             raise InvalidTokenError("Reset link has been superseded by a newer request")
 
+        password_hash = await SecurityService.hash_password(new_password)
+        started = datetime.now(UTC)
         try:
             await self.account_repo.reset_password(
-                user.id,
-                await SecurityService.hash_password(new_password),
-                payload["jti"],
-                self._expiry(payload),
+                user.id, password_hash, payload["jti"], self._expiry(payload)
             )
         except ConflictError as err:
             raise InvalidTokenError("Reset link already used") from err
+
+        await self._block_sessions_revoked_since(started, user.id)
+
+    async def _block_sessions_revoked_since(
+        self, started: datetime, user_id: UUID
+    ) -> None:
+        revoked = await self.session_repo.list_revoked_since(started, user_id)
+        await self.blocklist.revoke_sessions(ref.session_id for ref in revoked)
 
     async def _decode(
         self,

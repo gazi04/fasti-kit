@@ -54,3 +54,28 @@ async def test_purge_expired_keeps_live_sessions(db) -> None:
 
     assert await repo.get(live.id) is not None
     assert await repo.get(expired.id) is None
+
+
+async def test_list_revoked_since_filters_by_time_and_user(db) -> None:
+    users = UserRepository(db)
+    owner = await users.add("Owner", make_email(), "pw")
+    other = await users.add("Other", make_email(), "pw")
+    sessions = RefreshSessionRepository(db)
+    expiry = datetime.now(UTC) + timedelta(days=1)
+    revoked_before = await sessions.create(owner.id, expiry)
+    await sessions.revoke(revoked_before.id)
+    since = datetime.now(UTC)
+    revoked_after = await sessions.create(owner.id, expiry)
+    still_live = await sessions.create(owner.id, expiry)
+    foreign = await sessions.create(other.id, expiry)
+    await sessions.revoke(revoked_after.id)
+    await sessions.revoke(foreign.id)
+
+    mine = {
+        ref.session_id for ref in await sessions.list_revoked_since(since, owner.id)
+    }
+    everyone = {ref.session_id for ref in await sessions.list_revoked_since(since)}
+
+    assert mine == {revoked_after.id}
+    assert everyone == {revoked_after.id, foreign.id}
+    assert still_live.id not in everyone

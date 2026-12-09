@@ -1,9 +1,10 @@
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import delete, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from auth.entities.auth_session import RevokedSessionRef
 from auth.entities.refresh_session import RefreshSession
 from auth.models.refresh_session_model import RefreshSessionModel
 from core.database import transaction, use_primary
@@ -49,6 +50,24 @@ class RefreshSessionRepository:
             )
 
         return None if model is None else self._to_entity(model)
+
+    async def list_revoked_since(
+        self, since: datetime, user_id: UUID | None = None
+    ) -> list[RevokedSessionRef]:
+        query = select(RefreshSessionModel.id, RefreshSessionModel.revoked_at).where(
+            RefreshSessionModel.revoked_at >= since
+        )
+        if user_id is not None:
+            query = query.where(RefreshSessionModel.user_id == user_id)
+
+        with use_primary(self.db):
+            rows = await self.db.execute(query)
+
+        return [
+            RevokedSessionRef(session_id, revoked_at)
+            for session_id, revoked_at in rows.all()
+            if revoked_at is not None
+        ]
 
     async def revoke(self, session_id: UUID) -> None:
         async with transaction(self.db):

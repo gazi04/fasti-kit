@@ -1,5 +1,5 @@
 import contextlib
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -8,7 +8,7 @@ from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from auth.blocklist import NullTokenBlocklist, TokenBlocklist
-from auth.entities.auth_session import AuthSession, TokenRef
+from auth.entities.auth_session import AuthSession, Revocations, TokenRef
 
 # % if redis_blocklist
 from auth.redis_blocklist import redis_blocklist
@@ -24,12 +24,14 @@ from core.setting import get_settings
 from user.repositories.user_repository import UserRepository
 
 settings = get_settings()
+access_token_ttl = timedelta(minutes=settings.jwt_access_token_ttl_minutes)
 
 config = AuthXConfig(
     JWT_SECRET_KEY=settings.jwt_secret_key,
     JWT_ALGORITHM=settings.jwt_algorithm,
     JWT_TOKEN_LOCATION=["headers", "cookies"],
     JWT_COOKIE_SECURE=settings.jwt_cookie_secure,
+    JWT_ACCESS_TOKEN_EXPIRES=access_token_ttl,
     JWT_REFRESH_TOKEN_EXPIRES=timedelta(days=settings.jwt_refresh_token_ttl_days),
     JWT_COOKIE_HTTP_ONLY=True,  # Prevent JS access
     JWT_COOKIE_CSRF_PROTECT=True,  # CSRF protection for refresh
@@ -52,14 +54,24 @@ async def is_token_revoked(token: str, **kwargs: Any) -> bool:
     if payload.jti is None:
         return True
 
-    cached = await blocklist.lookup(payload.jti)
+    session_id = access_session_id(payload) if payload.type == "access" else None
+
+    cached = await blocklist.lookup(payload.jti, session_id)
     if cached is not None:
         return cached
 
     async with AsyncSessionLocal() as db:
-        repo = RevokedTokenRepository(db)
-        revoked = await repo.exists(payload.jti)
-        await blocklist.reseed(repo.list_active)
+        tokens = RevokedTokenRepository(db)
+        sessions = RefreshSessionRepository(db)
+        revoked = await tokens.is_revoked(payload.jti, session_id)
+
+        async def load() -> Revocations:
+            since = datetime.now(UTC) - access_token_ttl
+            return Revocations(
+                await tokens.list_active(), await sessions.list_revoked_since(since)
+            )
+
+        await blocklist.reseed(load)
 
     return revoked
 
@@ -86,6 +98,14 @@ def refresh_session_claims(payload: TokenPayload) -> tuple[UUID, int] | None:
     claims = payload.model_extra or {}
     try:
         return UUID(claims["sid"]), int(claims["gen"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def access_session_id(payload: TokenPayload) -> UUID | None:
+    claims = payload.model_extra or {}
+    try:
+        return UUID(claims["sid"])
     except (KeyError, TypeError, ValueError):
         return None
 
@@ -122,7 +142,7 @@ def get_auth_session(
     return AuthSession(
         user_id=UUID(payload.sub),
         tokens=tokens,
-        refresh_session_id=refresh_session_id,
+        refresh_session_id=refresh_session_id or access_session_id(payload),
     )
 
 

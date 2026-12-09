@@ -7,19 +7,23 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 
 import auth.dependencies as auth_dependencies
 from auth.dependencies import auth, is_token_revoked
-from auth.entities.auth_session import TokenRef
+from auth.entities.auth_session import Revocations, RevokedSessionRef, TokenRef
 from auth.redis_blocklist import (
     JTI_KEY_PREFIX,
     READY_KEY,
     SEEDING_KEY,
+    SID_KEY_PREFIX,
     RedisTokenBlocklist,
     redis_blocklist,
 )
+from auth.repositories.refresh_session_repository import RefreshSessionRepository
 from auth.repositories.revoked_token_repository import RevokedTokenRepository
 from core.factories.user_factory import make_email
 from core.redis import redis
 from core.setting import get_settings
 from user.repositories.user_repository import UserRepository
+
+ACCESS_TTL = timedelta(minutes=15)
 
 
 def _ref(minutes: int = 15) -> TokenRef:
@@ -162,9 +166,9 @@ async def test_reseed_loads_only_when_it_wins_the_lock() -> None:
     ref = _ref()
     loads = {"count": 0}
 
-    async def _load() -> list[TokenRef]:
+    async def _load() -> Revocations:
         loads["count"] += 1
-        return [ref]
+        return Revocations(tokens=[ref])
 
     await redis.delete(READY_KEY)
     await redis_blocklist.reseed(_load)
@@ -175,7 +179,7 @@ async def test_reseed_loads_only_when_it_wins_the_lock() -> None:
 
 
 async def test_revoke_failure_propagates(monkeypatch) -> None:
-    broken = RedisTokenBlocklist(redis)
+    broken = RedisTokenBlocklist(redis, ACCESS_TTL)
 
     async def _down(*args, **kwargs):
         raise RedisConnectionError("down")
@@ -198,3 +202,91 @@ class _FailingPipeline:
 
     async def execute(self):
         raise RedisConnectionError("down")
+
+
+async def test_revoke_sessions_blocks_the_sid_for_one_access_token_lifetime() -> None:
+    session_id = uuid.uuid4()
+
+    await redis_blocklist.revoke_sessions([session_id])
+
+    ttl_ms = await redis.pttl(SID_KEY_PREFIX + str(session_id))
+    assert 14 * 60 * 1000 < ttl_ms <= 15 * 60 * 1000
+
+
+async def test_lookup_reports_a_revoked_session() -> None:
+    blocked, live = uuid.uuid4(), uuid.uuid4()
+    await redis_blocklist.revoke_sessions([blocked])
+
+    assert await redis_blocklist.lookup(uuid.uuid4().hex, blocked) is True
+    assert await redis_blocklist.lookup(uuid.uuid4().hex, live) is False
+
+
+async def test_revoke_sessions_logs_instead_of_raising(monkeypatch, caplog) -> None:
+    monkeypatch.setattr(redis, "pipeline", lambda *a, **k: _FailingPipeline())
+
+    await redis_blocklist.revoke_sessions([uuid.uuid4()])
+
+    assert "Could not block revoked sessions" in caplog.text
+
+
+async def test_seed_blocks_recent_sessions_and_skips_old_ones() -> None:
+    now = datetime.now(UTC)
+    recent = RevokedSessionRef(uuid.uuid4(), now - timedelta(minutes=5))
+    old = RevokedSessionRef(uuid.uuid4(), now - timedelta(minutes=20))
+    await redis.delete(READY_KEY)
+
+    await redis_blocklist.seed([], [recent, old])
+
+    assert await redis.exists(READY_KEY) == 1
+    assert await redis.exists(SID_KEY_PREFIX + str(recent.session_id)) == 1
+    assert await redis.exists(SID_KEY_PREFIX + str(old.session_id)) == 0
+    ttl_ms = await redis.pttl(SID_KEY_PREFIX + str(recent.session_id))
+    assert 9 * 60 * 1000 < ttl_ms <= 10 * 60 * 1000
+
+
+async def test_revoked_session_check_opens_no_database_session(
+    db, session_opens
+) -> None:
+    session_id = uuid.uuid4()
+    token = auth.create_access_token(
+        uid=str(uuid.uuid4()), data={"sid": str(session_id)}
+    )
+    await redis_blocklist.revoke_sessions([session_id])
+
+    assert await is_token_revoked(token) is True
+    assert session_opens["count"] == 0
+
+
+async def test_reseed_restores_revoked_sessions_from_the_database(db) -> None:
+    user = await UserRepository(db).add("Reseed", make_email(), "pw")
+    sessions = RefreshSessionRepository(db)
+    session = await sessions.create(user.id, datetime.now(UTC) + timedelta(days=1))
+    await sessions.revoke(session.id)
+    token = auth.create_access_token(uid=str(user.id), data={"sid": str(session.id)})
+    await redis.delete(READY_KEY)
+
+    assert await is_token_revoked(token) is True
+
+    assert await redis.exists(READY_KEY) == 1
+    assert await redis.exists(SID_KEY_PREFIX + str(session.id)) == 1
+
+
+async def test_logout_still_succeeds_when_blocking_the_session_fails(
+    client, db, monkeypatch
+) -> None:
+    user = await UserRepository(db).add("Flaky", make_email(), "pw")
+    sessions = RefreshSessionRepository(db)
+    session = await sessions.create(user.id, datetime.now(UTC) + timedelta(days=1))
+    token = auth.create_access_token(uid=str(user.id), data={"sid": str(session.id)})
+
+    async def _fail(*args, **kwargs):
+        raise RedisConnectionError("down")
+
+    monkeypatch.setattr(redis_blocklist, "_block_sessions", _fail)
+
+    logout = await client.post("/api/v1/auth/logout", headers=_bearer(token))
+
+    assert logout.status_code == 200, logout.text
+    revoked = await sessions.get(session.id)
+    assert revoked is not None
+    assert revoked.revoked_at is not None

@@ -531,3 +531,101 @@ async def test_delete_user_revokes_every_refresh_session(client, db) -> None:
 
     assert response.status_code == 200, response.text
     assert (await _session_of(db, login)).revoked_at is not None
+
+
+def _bearer_token(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _session_token(user_id: uuid.UUID, session_id: uuid.UUID, **kwargs) -> str:
+    return auth.create_access_token(
+        uid=str(user_id), data={"sid": str(session_id)}, **kwargs
+    )
+
+
+async def test_access_tokens_carry_the_session_id(client, db) -> None:
+    _, login = await _log_in(client, db)
+    sid = _session_claims(login)["sid"]
+    assert (_decode(login.json()["access_token"]).model_extra or {})["sid"] == sid
+
+    rotated = await _refresh_with(client, login)
+    assert rotated.status_code == 200, rotated.text
+    assert (_decode(rotated.json()["access_token"]).model_extra or {})["sid"] == sid
+
+
+async def test_logout_blocks_older_access_tokens_of_the_session(client, db) -> None:
+    _, login = await _log_in(client, db)
+    first_access = login.json()["access_token"]
+    rotated = await _refresh_with(client, login)
+    assert rotated.status_code == 200, rotated.text
+
+    logout = await client.post(
+        "/api/v1/auth/logout",
+        headers=_bearer_token(rotated.json()["access_token"]),
+    )
+    assert logout.status_code == 200, logout.text
+
+    me = await client.get("/api/v1/users/me", headers=_bearer_token(first_access))
+    assert me.status_code == 401, me.text
+
+
+async def test_refresh_reuse_blocks_the_sessions_access_token(client, db) -> None:
+    _, login = await _log_in(client, db)
+    rotated = await _refresh_with(client, login)
+    assert rotated.status_code == 200, rotated.text
+    current_access = rotated.json()["access_token"]
+    await _age_last_rotation(db, _session_claims(rotated)["sid"])
+
+    replay = await _refresh_with(client, login)
+    assert replay.status_code == 401, replay.text
+
+    me = await client.get("/api/v1/users/me", headers=_bearer_token(current_access))
+    assert me.status_code == 401, me.text
+
+
+async def test_reset_password_blocks_existing_access_tokens(client, db) -> None:
+    user, token, _ = await _user_awaiting_reset(db)
+    session = await RefreshSessionRepository(db).create(
+        user.id, datetime.now(UTC) + timedelta(days=1)
+    )
+    access = _session_token(user.id, session.id)
+    client.cookies.clear()
+
+    response = await client.post(
+        RESET_URL, json={"token": token, "new_password": "brand-new-pw"}
+    )
+    assert response.status_code == 200, response.text
+
+    me = await client.get("/api/v1/users/me", headers=_bearer_token(access))
+    assert me.status_code == 401, me.text
+
+
+async def test_close_account_blocks_scoped_routes_that_skip_the_user(
+    client, db
+) -> None:
+    user, login = await _log_in(client, db)
+    session_id = uuid.UUID(_session_claims(login)["sid"])
+    admin = _session_token(user.id, session_id, scopes=["admin:read"])
+    client.cookies.clear()
+
+    before = await client.get("/api/v1/users", headers=_bearer_token(admin))
+    assert before.status_code == 200, before.text
+
+    closed = await client.delete("/api/v1/users/me", headers=_bearer_token(admin))
+    assert closed.status_code == 200, closed.text
+
+    admin_again = _session_token(user.id, session_id, scopes=["admin:read"])
+    after = await client.get("/api/v1/users", headers=_bearer_token(admin_again))
+    assert after.status_code == 401, after.text
+
+
+async def test_logout_without_cookie_ends_the_access_tokens_session(client, db) -> None:
+    _, login = await _log_in(client, db)
+    client.cookies.clear()
+
+    logout = await client.post(
+        "/api/v1/auth/logout", headers=_bearer_token(login.json()["access_token"])
+    )
+
+    assert logout.status_code == 200, logout.text
+    assert (await _session_of(db, login)).revoked_at is not None

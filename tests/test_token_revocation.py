@@ -1,4 +1,5 @@
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from authx import TokenPayload
@@ -6,7 +7,8 @@ from authx import TokenPayload
 import auth.dependencies as auth_dependencies
 from auth.blocklist import NullTokenBlocklist
 from auth.dependencies import auth, is_token_revoked
-from auth.entities.auth_session import TokenRef
+from auth.entities.auth_session import Revocations, TokenRef
+from auth.repositories.refresh_session_repository import RefreshSessionRepository
 from auth.repositories.revoked_token_repository import RevokedTokenRepository
 from core.factories.user_factory import make_email
 from core.setting import get_settings
@@ -43,13 +45,15 @@ def _ref_of(token: str) -> TokenRef:
 async def test_null_blocklist_never_answers_and_never_loads() -> None:
     blocklist = NullTokenBlocklist()
 
-    async def _load() -> list[TokenRef]:
+    async def _load() -> Revocations:
         raise AssertionError("the null blocklist must not load revoked tokens")
 
     await blocklist.revoke([_ref_of(_token(uuid.uuid4()))])
+    await blocklist.revoke_sessions([uuid.uuid4()])
     await blocklist.reseed(_load)
 
     assert await blocklist.lookup(uuid.uuid4().hex) is None
+    assert await blocklist.lookup(uuid.uuid4().hex, uuid.uuid4()) is None
 
 
 async def test_clean_token_is_checked_against_the_database(db) -> None:
@@ -101,3 +105,45 @@ async def test_token_check_opens_one_session(client, db, monkeypatch) -> None:
 
     assert response.status_code == 200, response.text
     assert opened["count"] == 1
+
+
+async def _session(db, *, revoked: bool) -> tuple[uuid.UUID, uuid.UUID]:
+    user = await UserRepository(db).add("Session check", make_email(), "pw")
+    sessions = RefreshSessionRepository(db)
+    session = await sessions.create(user.id, datetime.now(UTC) + timedelta(days=1))
+    if revoked:
+        await sessions.revoke(session.id)
+    return user.id, session.id
+
+
+def _session_token(user_id: uuid.UUID, session_id: uuid.UUID) -> str:
+    return auth.create_access_token(uid=str(user_id), data={"sid": str(session_id)})
+
+
+async def test_access_token_of_a_live_session_is_accepted(db) -> None:
+    user_id, session_id = await _session(db, revoked=False)
+
+    assert await is_token_revoked(_session_token(user_id, session_id)) is False
+
+
+async def test_access_token_of_a_revoked_session_is_rejected(db) -> None:
+    user_id, session_id = await _session(db, revoked=True)
+
+    assert await is_token_revoked(_session_token(user_id, session_id)) is True
+
+
+async def test_access_token_without_a_session_id_skips_the_session_check(db) -> None:
+    await _session(db, revoked=True)
+
+    assert await is_token_revoked(_token(uuid.uuid4())) is False
+
+
+async def test_refresh_token_of_a_revoked_session_is_left_to_the_refresh_flow(
+    db,
+) -> None:
+    user_id, session_id = await _session(db, revoked=True)
+    refresh = auth.create_refresh_token(
+        uid=str(user_id), data={"sid": str(session_id), "gen": 0}
+    )
+
+    assert await is_token_revoked(refresh) is False

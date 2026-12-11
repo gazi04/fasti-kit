@@ -3,7 +3,7 @@ import http from "k6/http";
 import exec from "k6/execution";
 import { check, sleep } from "k6";
 
-const BASE_URL = __ENV.BASE_URL || "http://load.fasti.localhost";
+const BASE_URL = __ENV.BASE_URL || "http://caddy:8081";
 const VUS = Number(__ENV.VUS || 50);
 const DURATION = __ENV.DURATION || "3m";
 const USERS = Number(__ENV.USERS || 100);

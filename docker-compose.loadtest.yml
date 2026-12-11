@@ -9,7 +9,8 @@
 services:
   app:
     # Unpinned name and no host port, so `--scale app=N` can start N replicas.
-    # Caddy reaches them by DNS at load.fasti.localhost.
+    # Caddy reaches them by DNS on its internal :8081 site. k6 sends a fake client IP per
+    # virtual user, which Caddy keeps there, so each user gets its own rate-limit bucket.
     container_name: !reset null
     ports: !reset []
 # % if read_replica
@@ -23,9 +24,6 @@ services:
 # % if read_replica
       DATABASE_REPLICA_URL: postgresql+asyncpg://${DB_USER}:${DB_PASSWORD}@postgres-replica:5432/${DB_NAME}
 # % endif
-      # Caddy, then k6. k6 sends a fake client IP per virtual user, so each one gets
-      # its own rate-limit bucket while the limiter stays on.
-      FORWARDED_ALLOW_IPS: 172.28.0.10,172.28.0.20
 
 # % if bcrypt_pool
       # Replicas share the host's cores and each sees all of them, so give each one
@@ -59,16 +57,11 @@ services:
   k6:
     image: grafana/k6:1.0.0
     profiles: ["loadtest"]
-    networks:
-      default:
-        ipv4_address: 172.28.0.20
-    extra_hosts:
-      - "load.fasti.localhost:172.28.0.10"
     volumes:
       - ./loadtest:/scripts:ro
       - ./loadtest/results:/results
     environment:
-      BASE_URL: http://load.fasti.localhost
+      BASE_URL: http://caddy:8081
       VUS: ${VUS:-50}
       DURATION: ${DURATION:-3m}
       USERS: ${USERS:-100}

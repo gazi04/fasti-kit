@@ -1,21 +1,21 @@
 # % if loadtest
 {
-    servers {
-        # The k6 load generator (docker-compose.loadtest.yml). Its X-Forwarded-For is kept
-        # and its own IP appended; every other client's header is replaced.
-        trusted_proxies static 172.28.0.20
+    servers :8081 {
+        # Only containers reach :8081 (it isn't published), so the k6 load generator's
+        # X-Forwarded-For is kept and its own IP appended.
+        trusted_proxies static private_ranges
     }
 }
 
 # % endif
 http://api.fasti.localhost {
     encode gzip
-    reverse_proxy {$API_UPSTREAM:host.docker.internal:8000}
+    reverse_proxy {$API_UPSTREAM:app:8000}
 }
 
 # % if loadtest
 # Every `app` replica, found by DNS. Only used by the load test.
-http://load.fasti.localhost {
+http://:8081 {
     reverse_proxy {
         dynamic a app 8000
         lb_policy round_robin

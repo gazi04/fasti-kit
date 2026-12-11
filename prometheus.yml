@@ -2,11 +2,6 @@ global:
   scrape_interval: 15s
 
 scrape_configs:
-  - job_name: 'fastapi_app'
-    metrics_path: '/metrics'
-    static_configs:
-      - targets: ['host.docker.internal:8000']
-
   # Each dockerized `app` container as its own instance (`--profile app`, or the replicas
   # of the load test).
   - job_name: 'app_replicas'

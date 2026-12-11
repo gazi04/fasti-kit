@@ -126,8 +126,6 @@ services:
       - prometheus_data:/prometheus
     command:
       - '--config.file=/etc/prometheus/prometheus.yml'
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     restart: unless-stopped
 
   grafana:
@@ -149,14 +147,9 @@ services:
     image: caddy:2-alpine
     container_name: fasti-gateway
     environment:
-      API_UPSTREAM: ${API_UPSTREAM:-host.docker.internal:8000}
+      API_UPSTREAM: ${API_UPSTREAM:-app:8000}
     ports:
       - "80:80"
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    networks:
-      default:
-        ipv4_address: 172.28.0.10
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile
       - caddy_data:/data
@@ -181,9 +174,10 @@ services:
       REDIS_HOST: redis
       MAIL_SERVER: mailpit
       RUN_MIGRATIONS: "true"
-      FORWARDED_ALLOW_IPS: 172.28.0.10
+      # Only this machine and the compose network can reach it, so any peer may proxy.
+      FORWARDED_ALLOW_IPS: "*"
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     depends_on:
       postgres-primary:
         condition: service_healthy
@@ -217,12 +211,6 @@ services:
       app:
         condition: service_healthy
     restart: unless-stopped
-
-networks:
-  default:
-    ipam:
-      config:
-        - subnet: 172.28.0.0/16
 
 volumes:
   postgres_primary_data:

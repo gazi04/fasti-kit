@@ -282,7 +282,7 @@ of the stack is optional and sits behind Compose profiles:
 ```bash
 docker compose --profile observability up -d   # one group
 docker compose --profile full up -d            # everything, or: just docker-full
-COMPOSE_PROFILES=gateway just dev              # just dev starts only the base otherwise
+COMPOSE_PROFILES=tools just dev                # just dev starts only the base otherwise
 ```
 
 With the `read_replica` add-on, reads go to the primary until you set `DATABASE_REPLICA_URL`.
@@ -312,9 +312,10 @@ docker-compose --profile app up -d --build   # or: just docker-app
 This builds and runs the app plus the SAQ worker as containers (`fasti-app`, `fasti-worker`),
 pointed at the same `postgres-primary`/`redis`/`mailpit` services over the Compose network,
 and runs `alembic upgrade head` on boot. Both containers read from the primary only; with
-the `read_replica` and `loadtest` add-ons, the load-test overlay points them at the replica. To have the `caddy` gateway route
-`api.fasti.localhost` to the dockerized app instead of the host process, set
-`API_UPSTREAM=app:8000` in `.env` and restart `caddy`.
+the `read_replica` and `loadtest` add-ons, the load-test overlay points them at the replica. The app
+port is published on `127.0.0.1` only. The `caddy` gateway serves this app at
+`api.fasti.localhost`, and Prometheus scrapes it (`--profile app --profile gateway
+--profile observability`).
 
 ### Migrations with several replicas
 
@@ -340,9 +341,11 @@ IP, so the app takes the real client IP from `X-Forwarded-For`. It only does tha
 listed in `FORWARDED_ALLOW_IPS` (comma-separated IPs or CIDRs, default `127.0.0.1,::1`).
 Anyone else's `X-Forwarded-For` is ignored, so a client can't fake an IP to dodge a limit.
 
-Compose pins the default network to `172.28.0.0/16` and gives `caddy` the fixed IP
-`172.28.0.10`, which the `app` service trusts. If you created the network before this change,
-run `docker compose down` once so it is recreated with the new subnet.
+In Compose, `caddy` fronts the dockerized `app` service, which sets `FORWARDED_ALLOW_IPS=*`.
+That is safe there because its port is published on `127.0.0.1` only, so nothing outside
+this machine and the Compose network reaches it. No container has a fixed IP. If your
+Compose network was created by an older version that pinned `172.28.0.0/16`, run
+`docker compose down` once so it is recreated.
 
 With the app on the host (`uv run main.py`), Caddy's requests come from `172.28.0.10` too.
 When `FORWARDED_ALLOW_IPS` is unset and `ENVIRONMENT=local`, the app trusts that address as

@@ -7,12 +7,8 @@ from pydantic import (
     EmailStr,
     computed_field,
     field_validator,
-    model_validator,
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
-DOCKER_BRIDGE_HOST_IP = "172.17.0.1"
-COMPOSE_CADDY_IP = "172.28.0.10"
 
 
 def _split_csv(value: str) -> list[str]:
@@ -35,7 +31,6 @@ class Settings(BaseSettings):
     allowed_origins: list[str]
 
     backend_url: str = "http://localhost:8000"
-    server_hosts: str = f"127.0.0.1,{DOCKER_BRIDGE_HOST_IP}"
 
     forwarded_allow_ips: str = "127.0.0.1,::1"
 
@@ -87,30 +82,6 @@ class Settings(BaseSettings):
         if "://" not in value:
             return f"http://{value}"
         return value
-
-    @computed_field
-    @property
-    def server_host_list(self) -> list[str]:
-        return _split_csv(self.server_hosts)
-
-    @field_validator("server_hosts")
-    @classmethod
-    def _validate_server_hosts(cls, value: str) -> str:
-        for entry in _split_csv(value):
-            try:
-                ipaddress.ip_address(entry)
-            except ValueError as exc:
-                raise ValueError(
-                    f"SERVER_HOSTS entry {entry!r} is not an IP address"
-                ) from exc
-        return value
-
-    @model_validator(mode="after")
-    def _trust_compose_caddy_locally(self) -> "Settings":
-        uses_default_trust = "forwarded_allow_ips" not in self.model_fields_set
-        if uses_default_trust and self.environment == "local":
-            self.forwarded_allow_ips = f"{self.forwarded_allow_ips},{COMPOSE_CADDY_IP}"
-        return self
 
     @field_validator("forwarded_allow_ips")
     @classmethod

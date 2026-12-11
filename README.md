@@ -347,12 +347,10 @@ this machine and the Compose network reaches it. No container has a fixed IP. If
 Compose network was created by an older version that pinned `172.28.0.0/16`, run
 `docker compose down` once so it is recreated.
 
-With the app on the host (`uv run main.py`), Caddy's requests come from `172.28.0.10` too.
-When `FORWARDED_ALLOW_IPS` is unset and `ENVIRONMENT=local`, the app trusts that address as
-well; without it every client would share Caddy's rate-limit bucket. `uv run main.py` listens
-on `127.0.0.1` and on the Docker bridge address `172.17.0.1` (`SERVER_HOSTS`), because on
-Linux containers reach the host through the bridge, not loopback. It skips an address the
-machine doesn't have, and it never listens on your network.
+`uv run main.py` listens on `127.0.0.1:8000` only and is used directly, not through Caddy.
+On Linux, containers can't reach a process bound to the host's loopback, so Caddy and
+Prometheus work with the `app` profile. On Docker Desktop, `API_UPSTREAM=host.docker.internal:8000`
+points Caddy at the host process.
 
 In production, set
 `FORWARDED_ALLOW_IPS` to your load balancer's address range. Use `*` only if the app port is

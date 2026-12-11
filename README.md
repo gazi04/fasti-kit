@@ -4,7 +4,7 @@ A FastAPI starter kit built around a scaffolding CLI that generates DDD-style do
 folders — routes, schemas, entities, models, repositories, services — so a new domain
 follows the same shape every time, and plugs into production-shaped infrastructure that's
 already there: RFC 7807 error responses, optional primary/replica DB routing, rate limiting,
-response caching, background jobs through a transactional outbox, cursor pagination, path
+background jobs through a transactional outbox, cursor pagination, path
 versioning, and import-linter-enforced layering.
 
 ## Why this exists
@@ -40,7 +40,7 @@ stays coherent as it grows past the two example domains (`auth`, `user`) it ship
   - [Database: primary/replica routing](#database-primaryreplica-routing)
   - [Errors](#errors)
   - [Background jobs and the outbox](#background-jobs-and-the-outbox)
-  - [Caching, rate limiting, pagination](#caching-rate-limiting-pagination)
+  - [Rate limiting, pagination](#rate-limiting-pagination)
   - [Auth](#auth)
 - [Starting a new project from this template](#starting-a-new-project-from-this-template)
 - [Getting started](#getting-started)
@@ -69,8 +69,6 @@ stays coherent as it grows past the two example domains (`auth`, `user`) it ship
   exposes the count via an `X-Query-Count` header, and logs a warning past a threshold.
 - **Rate limiting** — Redis-backed, applied per-route with a decorator
   (`@limiter.limit("5/minute")`).
-- **Response caching** — a `@cache(ttl=..., tags=[...])` decorator for Redis
-  cache-aside, with tag-based invalidation.
 - **Background jobs** — jobs run through SAQ/Redis with a real retry policy.
 - **Transactional outbox** — a job tied to a DB write (e.g. "send this email after the
   signup commits") is written to an outbox table in the same transaction, so it is
@@ -112,7 +110,6 @@ fasti-kit/
 │   ├── replica/            # primary/replica routing (read_replica add-on)
 │   ├── problem.py           # RFC 7807 error formatting
 │   ├── exception.py         # DomainException and subclasses
-│   ├── cache.py              # Redis cache-aside decorator
 │   ├── limiter.py            # rate limiting
 │   ├── queue.py / worker/   # background jobs (SAQ)
 │   ├── outbox/                # transactional outbox + relay
@@ -193,11 +190,8 @@ With the `dead_letter` add-on, jobs that exhaust their retries are captured by
 `core/dead_letter/` and inspectable through an admin API (list / inspect / retry /
 purge), gated behind an `admin:read` scope. Without it, such a job is only logged.
 
-### Caching, rate limiting, pagination
+### Rate limiting, pagination
 
-- `@cache(ttl=..., tags=[...])` wraps a function, serializes its return value via a
-  `TypeAdapter` built from its return type annotation, and stores it in Redis;
-  `invalidate_tags(...)` clears everything under a tag at once.
 - `@limiter.limit("5/minute")` applies Redis-backed rate limiting per route.
 - List endpoints return `fastapi-pagination`'s `CursorPage`, backed by `sqlakeyset`,
   rather than offset/limit pagination.
@@ -484,7 +478,7 @@ between tests even if the code under test calls `commit()`.
 `tests/isolation_plugin.py` switches the whole run to the test database before any app
 module loads, so even code that opens its own session (worker tasks, the lifespan, health
 probes) cannot reach the dev data. It also moves Redis to DB 15 (`TEST_REDIS_DB` to change
-it), so tests don't touch the dev rate limits, cache, relay heartbeat or job queue. If the
+it), so tests don't touch the dev rate limits, relay heartbeat or job queue. If the
 switch did not happen, `tests/conftest.py` refuses to run.
 
 ## Quality gates

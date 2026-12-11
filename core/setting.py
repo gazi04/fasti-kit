@@ -59,9 +59,6 @@ class Settings(BaseSettings):
     redis_port: int = 6379
     redis_db: int = 0
 
-    cache_prefix: str = "fasti-cache"
-    cache_default_ttl: int = 3600
-
     # Seconds uvicorn waits for in-flight requests to finish on SIGTERM/SIGINT
     # before force-cancelling them.
     shutdown_timeout: int = 30

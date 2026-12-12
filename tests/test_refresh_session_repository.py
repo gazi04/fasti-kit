@@ -1,7 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
 from auth.repositories.refresh_session_repository import RefreshSessionRepository
-from core.factories.user_factory import make_email
+from core.factories.user.user_factory import make_email
 from user.repositories.user_repository import UserRepository
 
 

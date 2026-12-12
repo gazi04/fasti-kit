@@ -20,7 +20,7 @@ from scripts._boilerplate import (
     to_pascal_case,
     to_snake_case,
 )
-from scripts.create_factory import generate_factory
+from scripts.create_factory import factory_module, generate_factory
 
 
 def _required_imports(
@@ -37,7 +37,7 @@ def _required_imports(
         f"from core.exception import {', '.join(sorted(errors))}",
         f"from {domain}.repositories.{snake}_repository import {pascal}Repository",
         f"from {domain}.services.{snake}_service import {pascal}Service",
-        f"from core.factories.{snake}_factory import (\n"
+        f"from {factory_module(domain, snake)} import (\n"
         f"    persist_{snake},\n"
         f"    {snake}_create_request,\n"
         f"    {snake}_update_request,\n"

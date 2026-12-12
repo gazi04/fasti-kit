@@ -18,7 +18,7 @@ from auth.redis_blocklist import (
 )
 from auth.repositories.refresh_session_repository import RefreshSessionRepository
 from auth.repositories.revoked_token_repository import RevokedTokenRepository
-from core.factories.user_factory import make_email
+from core.factories.user.user_factory import make_email
 from core.redis import redis
 from core.setting import get_settings
 from user.repositories.user_repository import UserRepository

@@ -17,7 +17,7 @@ from auth.entities.auth_session import TokenRef
 from auth.repositories.account_repository import AccountRepository
 from auth.repositories.revoked_token_repository import RevokedTokenRepository
 from core.exception import ConflictError
-from core.factories.user_factory import make_email
+from core.factories.user.user_factory import make_email
 from user.repositories.user_repository import UserRepository
 
 

@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import func, select
 
-from core.factories.user_factory import make_email
+from core.factories.user.user_factory import make_email
 from core.outbox import relay
 from core.outbox.model import OutboxEvent
 from core.outbox.relay import dispatch_pending

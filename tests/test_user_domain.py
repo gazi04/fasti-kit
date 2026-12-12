@@ -16,7 +16,7 @@ from core.exception import (
     EntityNotFoundError,
     UnauthorizedActionError,
 )
-from core.factories.user_factory import (
+from core.factories.user.user_factory import (
     CreateUserRequestFactory,
     UpdateUserRequestFactory,
     make_email,

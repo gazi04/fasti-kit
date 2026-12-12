@@ -10,7 +10,7 @@ from auth.dependencies import auth, is_token_revoked
 from auth.entities.auth_session import Revocations, TokenRef
 from auth.repositories.refresh_session_repository import RefreshSessionRepository
 from auth.repositories.revoked_token_repository import RevokedTokenRepository
-from core.factories.user_factory import make_email
+from core.factories.user.user_factory import make_email
 from core.setting import get_settings
 from user.repositories.user_repository import UserRepository
 

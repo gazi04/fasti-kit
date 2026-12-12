@@ -104,7 +104,7 @@ def test_generate_factory_builds_real_update_values(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     generate_factory("scratch", "widget")
 
-    content = Path("core/factories/widget_factory.py").read_text()
+    content = Path("core/factories/scratch/widget_factory.py").read_text()
 
     assert (
         "class CreateWidgetRequestFactory(BasePydanticFactory[CreateWidgetRequest]):"
@@ -126,8 +126,8 @@ def test_generate_test_writes_new_domain_file(tmp_path, monkeypatch):
     assert "async def test_widget_repository_add_and_get(db) -> None:" in content
     assert "async def test_widget_service_force_delete(db) -> None:" in content
     assert "async def test_widget_route_create_requires_token(client, db)" in content
-    assert "from core.factories.widget_factory import (" in content
-    assert Path("core/factories/widget_factory.py").exists()
+    assert "from core.factories.scratch.widget_factory import (" in content
+    assert Path("core/factories/scratch/widget_factory.py").exists()
 
 
 def test_generate_test_appends_to_existing_domain_file(tmp_path, monkeypatch):
@@ -456,7 +456,7 @@ def test_generate_all_checks_the_plural_before_writing_anything(project):
 
 @pytest.fixture
 def shop(project) -> Path:
-    for name in ("user/models/user_model.py", "core/factories/user_factory.py"):
+    for name in ("user/models/user_model.py", "core/factories/user/user_factory.py"):
         target = project / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(REPO / name, target)
@@ -585,9 +585,11 @@ def test_generate_factory_persists_the_parent_first(shop):
 
     generate_factory("shop", "product")
 
-    product = (shop / "core/factories/product_factory.py").read_text()
-    category = (shop / "core/factories/category_factory.py").read_text()
-    assert "from core.factories.category_factory import persist_category" in product
+    product = (shop / "core/factories/shop/product_factory.py").read_text()
+    category = (shop / "core/factories/shop/category_factory.py").read_text()
+    assert (
+        "from core.factories.shop.category_factory import persist_category" in product
+    )
     assert (
         "CreateProductRequestFactory.build(category_id=(await persist_category(db)).id)"
         in product
@@ -597,7 +599,7 @@ def test_generate_factory_persists_the_parent_first(shop):
 
 
 def test_generate_factory_keeps_a_hand_written_persist_helper(shop):
-    user_factory = shop / "core/factories/user_factory.py"
+    user_factory = shop / "core/factories/user/user_factory.py"
     before = user_factory.read_text()
     format_paths(generate_all("shop", "note", "owner_id:fk:user.user"))
 
@@ -605,14 +607,14 @@ def test_generate_factory_keeps_a_hand_written_persist_helper(shop):
 
     assert user_factory.read_text() == before
     assert (
-        "from core.factories.user_factory import persist_user"
-        in (shop / "core/factories/note_factory.py").read_text()
+        "from core.factories.user.user_factory import persist_user"
+        in (shop / "core/factories/shop/note_factory.py").read_text()
     )
 
 
 def test_generate_factory_adds_helpers_to_an_older_factory(project):
     generate_factory("shop", "category")
-    path = project / "core/factories/category_factory.py"
+    path = project / "core/factories/shop/category_factory.py"
     path.write_text(path.read_text().split("\n\n\nasync def")[0] + "\n")
 
     generate_factory("shop", "category")
@@ -622,6 +624,16 @@ def test_generate_factory_adds_helpers_to_an_older_factory(project):
         "category_update_request",
         "persist_category",
     }
+
+
+def test_generate_factory_keeps_equal_entity_names_in_two_domains_apart(project):
+    generate_factory("shop", "item")
+    generate_factory("blog", "item")
+
+    shop = (project / "core/factories/shop/item_factory.py").read_text()
+    blog = (project / "core/factories/blog/item_factory.py").read_text()
+    assert "from shop.schemas.item_schema import" in shop
+    assert "from blog.schemas.item_schema import" in blog
 
 
 def test_generate_test_covers_foreign_keys(shop):

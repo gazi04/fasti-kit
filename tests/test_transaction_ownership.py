@@ -18,7 +18,7 @@ from auth.services.auth_service import AuthService
 from auth.services.email_verification_service import EmailVerificationService
 from core.database import transaction
 from core.exception import ConflictError
-from core.factories.user_factory import make_email
+from core.factories.user.user_factory import make_email
 from core.outbox.repository import OutboxRepository
 from user.repositories.user_repository import UserRepository
 from user.schemas.user_schema import CreateUserRequest

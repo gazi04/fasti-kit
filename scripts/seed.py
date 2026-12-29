@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from auth.services.security_service import SecurityService
 from core.database import AsyncSessionLocal
 from core.exception import ConflictError
-from core.factories.user_factory import CreateUserRequestFactory
+from core.factories.user.user_factory import CreateUserRequestFactory
 from core.safety import SafetyError, ensure_safe_operation
 from user.repositories.user_repository import UserRepository
 from user.schemas import CreateUserRequest

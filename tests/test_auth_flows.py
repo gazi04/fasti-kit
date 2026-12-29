@@ -24,7 +24,7 @@ from auth.services.auth_service import AuthService
 from auth.services.email_verification_service import EmailVerificationService
 from auth.services.password_reset_service import PasswordResetService
 from auth.services.security_service import SecurityService
-from core.factories.user_factory import make_email
+from core.factories.user.user_factory import make_email
 from core.limiter import limiter
 from core.setting import get_settings
 from user.repositories.user_repository import UserRepository

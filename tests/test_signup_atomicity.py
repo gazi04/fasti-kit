@@ -11,7 +11,7 @@ import pytest
 from sqlalchemy import select
 
 from core.exception import ConflictError
-from core.factories.user_factory import make_email
+from core.factories.user.user_factory import make_email
 from core.outbox.repository import OutboxRepository
 from user.models import UserModel
 from user.repositories.user_repository import UserRepository

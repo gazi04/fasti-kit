@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from auth.models.refresh_session_model import RefreshSessionModel
 from auth.models.revoked_token_model import RevokedTokenModel
-from core.factories.user_factory import make_email
+from core.factories.user.user_factory import make_email
 from core.worker.main import settings
 from core.worker.tasks import (
     cleanup_refresh_sessions_task,

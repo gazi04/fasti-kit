@@ -17,7 +17,7 @@ from "inactive"/"unverified". Manual timing comparison:
 import pytest
 
 from auth.services.security_service import SecurityService
-from core.factories.user_factory import make_email
+from core.factories.user.user_factory import make_email
 from core.limiter import limiter
 from user.repositories.user_repository import UserRepository
 

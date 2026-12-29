@@ -3,7 +3,7 @@ default:
 
 dev:
   docker-compose up -d
-  uv run uvicorn main:app --reload --host 0.0.0.0 --port 8000
+  uv run uvicorn main:app --reload --host 127.0.0.1 --port 8000
 
 worker:
   uv run watchfiles "saq core.worker.main.settings" core/ user/ auth/

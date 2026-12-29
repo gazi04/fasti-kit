@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from auth.repositories.revoked_token_repository import RevokedTokenRepository
 from core.database import primary_engine, transaction, use_primary
-from core.factories.user_factory import make_email
+from core.factories.user.user_factory import make_email
 from core.replica import routing
 from core.replica.routing import PINNED, STICKY, RoutingSession, on_primary
 from core.replica.settings import ReplicaSettings

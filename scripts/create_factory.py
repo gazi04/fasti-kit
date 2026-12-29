@@ -17,8 +17,12 @@ from scripts._boilerplate import (
 )
 
 
-def factory_path(snake: str) -> Path:
-    return Path("core") / "factories" / f"{snake}_factory.py"
+def factory_module(domain: str, snake: str) -> str:
+    return f"core.factories.{domain}.{snake}_factory"
+
+
+def factory_path(domain: str, snake: str) -> Path:
+    return Path(*factory_module(domain, snake).split(".")).with_suffix(".py")
 
 
 def _defined_functions(path: Path) -> set[str]:
@@ -36,15 +40,15 @@ def _parent_ids(references: dict[str, Reference]) -> str:
 def _helper_imports(
     domain: str, snake: str, pascal: str, references: dict[str, Reference]
 ) -> list[str]:
-    parents = sorted({ref.entity for ref in references.values()})
+    parents = sorted({(ref.domain, ref.entity) for ref in references.values()})
     return [
         "from sqlalchemy.ext.asyncio import AsyncSession",
         f"from {domain}.entities.{snake} import {pascal}",
         f"from {domain}.repositories.{snake}_repository import {pascal}Repository",
         f"from {domain}.schemas.{snake}_schema import Create{pascal}Request, Update{pascal}Request",
         *(
-            f"from core.factories.{entity}_factory import persist_{entity}"
-            for entity in parents
+            f"from {factory_module(parent_domain, entity)} import persist_{entity}"
+            for parent_domain, entity in parents
         ),
     ]
 
@@ -66,17 +70,18 @@ async def persist_{snake}(db: AsyncSession) -> {pascal}:
 
 
 def generate_factory(
-    domain: str, name: str, _seen: frozenset[str] = frozenset()
+    domain: str, name: str, _seen: frozenset[tuple[str, str]] = frozenset()
 ) -> list[Path]:
     """Write request factories plus `persist_<name>` helpers that create parents first."""
     snake, pascal = resolve_names(domain, name)
-    file_path = factory_path(snake)
+    file_path = factory_path(domain, snake)
     references = model_references(domain, snake)
 
     paths = []
     for ref in references.values():
-        if ref.entity not in _seen | {snake}:
-            paths += generate_factory(ref.domain, ref.entity, _seen | {snake})
+        seen = _seen | {(domain, snake)}
+        if (ref.domain, ref.entity) not in seen:
+            paths += generate_factory(ref.domain, ref.entity, seen)
 
     template = f"""from core.factories.base import BasePydanticFactory
 from {domain}.schemas.{snake}_schema import Create{pascal}Request, Update{pascal}Request
@@ -122,7 +127,7 @@ def create_factory(
 
     format_paths(paths)
     console.print(
-        f"[bold green]✨ Factories for {name} are ready in core/factories[/bold green]"
+        f"[bold green]✨ Factories for {name} are ready in core/factories/{domain}[/bold green]"
     )
 
 

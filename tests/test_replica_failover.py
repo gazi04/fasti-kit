@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
-from core.factories.user_factory import UserModelFactory, make_email
+from core.factories.user.user_factory import UserModelFactory, make_email
 from core.replica import routing
 from core.replica.routing import PINNED, STICKY, on_primary
 from user.models import UserModel

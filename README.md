@@ -4,7 +4,7 @@ A FastAPI starter kit built around a scaffolding CLI that generates DDD-style do
 folders — routes, schemas, entities, models, repositories, services — so a new domain
 follows the same shape every time, and plugs into production-shaped infrastructure that's
 already there: RFC 7807 error responses, optional primary/replica DB routing, rate limiting,
-response caching, background jobs through a transactional outbox, cursor pagination, path
+background jobs through a transactional outbox, cursor pagination, path
 versioning, and import-linter-enforced layering.
 
 ## Why this exists
@@ -40,7 +40,7 @@ stays coherent as it grows past the two example domains (`auth`, `user`) it ship
   - [Database: primary/replica routing](#database-primaryreplica-routing)
   - [Errors](#errors)
   - [Background jobs and the outbox](#background-jobs-and-the-outbox)
-  - [Caching, rate limiting, pagination](#caching-rate-limiting-pagination)
+  - [Rate limiting, pagination](#rate-limiting-pagination)
   - [Auth](#auth)
 - [Starting a new project from this template](#starting-a-new-project-from-this-template)
 - [Getting started](#getting-started)
@@ -69,8 +69,6 @@ stays coherent as it grows past the two example domains (`auth`, `user`) it ship
   exposes the count via an `X-Query-Count` header, and logs a warning past a threshold.
 - **Rate limiting** — Redis-backed, applied per-route with a decorator
   (`@limiter.limit("5/minute")`).
-- **Response caching** — a `@cache(ttl=..., tags=[...])` decorator for Redis
-  cache-aside, with tag-based invalidation.
 - **Background jobs** — jobs run through SAQ/Redis with a real retry policy.
 - **Transactional outbox** — a job tied to a DB write (e.g. "send this email after the
   signup commits") is written to an outbox table in the same transaction, so it is
@@ -112,7 +110,6 @@ fasti-kit/
 │   ├── replica/            # primary/replica routing (read_replica add-on)
 │   ├── problem.py           # RFC 7807 error formatting
 │   ├── exception.py         # DomainException and subclasses
-│   ├── cache.py              # Redis cache-aside decorator
 │   ├── limiter.py            # rate limiting
 │   ├── queue.py / worker/   # background jobs (SAQ)
 │   ├── outbox/                # transactional outbox + relay
@@ -193,11 +190,8 @@ With the `dead_letter` add-on, jobs that exhaust their retries are captured by
 `core/dead_letter/` and inspectable through an admin API (list / inspect / retry /
 purge), gated behind an `admin:read` scope. Without it, such a job is only logged.
 
-### Caching, rate limiting, pagination
+### Rate limiting, pagination
 
-- `@cache(ttl=..., tags=[...])` wraps a function, serializes its return value via a
-  `TypeAdapter` built from its return type annotation, and stores it in Redis;
-  `invalidate_tags(...)` clears everything under a tag at once.
 - `@limiter.limit("5/minute")` applies Redis-backed rate limiting per route.
 - List endpoints return `fastapi-pagination`'s `CursorPage`, backed by `sqlakeyset`,
   rather than offset/limit pagination.
@@ -288,7 +282,7 @@ of the stack is optional and sits behind Compose profiles:
 ```bash
 docker compose --profile observability up -d   # one group
 docker compose --profile full up -d            # everything, or: just docker-full
-COMPOSE_PROFILES=gateway just dev              # just dev starts only the base otherwise
+COMPOSE_PROFILES=tools just dev                # just dev starts only the base otherwise
 ```
 
 With the `read_replica` add-on, reads go to the primary until you set `DATABASE_REPLICA_URL`.
@@ -318,9 +312,10 @@ docker-compose --profile app up -d --build   # or: just docker-app
 This builds and runs the app plus the SAQ worker as containers (`fasti-app`, `fasti-worker`),
 pointed at the same `postgres-primary`/`redis`/`mailpit` services over the Compose network,
 and runs `alembic upgrade head` on boot. Both containers read from the primary only; with
-the `read_replica` and `loadtest` add-ons, the load-test overlay points them at the replica. To have the `caddy` gateway route
-`api.fasti.localhost` to the dockerized app instead of the host process, set
-`API_UPSTREAM=app:8000` in `.env` and restart `caddy`.
+the `read_replica` and `loadtest` add-ons, the load-test overlay points them at the replica. The app
+port is published on `127.0.0.1` only. The `caddy` gateway serves this app at
+`api.fasti.localhost`, and Prometheus scrapes it (`--profile app --profile gateway
+--profile observability`).
 
 ### Migrations with several replicas
 
@@ -346,16 +341,16 @@ IP, so the app takes the real client IP from `X-Forwarded-For`. It only does tha
 listed in `FORWARDED_ALLOW_IPS` (comma-separated IPs or CIDRs, default `127.0.0.1,::1`).
 Anyone else's `X-Forwarded-For` is ignored, so a client can't fake an IP to dodge a limit.
 
-Compose pins the default network to `172.28.0.0/16` and gives `caddy` the fixed IP
-`172.28.0.10`, which the `app` service trusts. If you created the network before this change,
-run `docker compose down` once so it is recreated with the new subnet.
+In Compose, `caddy` fronts the dockerized `app` service, which sets `FORWARDED_ALLOW_IPS=*`.
+That is safe there because its port is published on `127.0.0.1` only, so nothing outside
+this machine and the Compose network reaches it. No container has a fixed IP. If your
+Compose network was created by an older version that pinned `172.28.0.0/16`, run
+`docker compose down` once so it is recreated.
 
-With the app on the host (`uv run main.py`), Caddy's requests come from `172.28.0.10` too.
-When `FORWARDED_ALLOW_IPS` is unset and `ENVIRONMENT=local`, the app trusts that address as
-well; without it every client would share Caddy's rate-limit bucket. `uv run main.py` listens
-on `127.0.0.1` and on the Docker bridge address `172.17.0.1` (`SERVER_HOSTS`), because on
-Linux containers reach the host through the bridge, not loopback. It skips an address the
-machine doesn't have, and it never listens on your network.
+`uv run main.py` listens on `127.0.0.1:8000` only and is used directly, not through Caddy.
+On Linux, containers can't reach a process bound to the host's loopback, so Caddy and
+Prometheus work with the `app` profile. On Docker Desktop, `API_UPSTREAM=host.docker.internal:8000`
+points Caddy at the host process.
 
 In production, set
 `FORWARDED_ALLOW_IPS` to your load balancer's address range. Use `*` only if the app port is
@@ -477,14 +472,14 @@ uv run pytest --cov                                   # coverage, fails under 85
 
 Tests run against a real Postgres database: the one in `DATABASE_URL` with `_test` added to
 its name (`fasti_kit` -> `fasti_kit_test`), never the dev database itself. Create it once
-before the first run. No mocking, no testcontainers. Each test runs inside an outer
+before the first run. No mocking. Each test runs inside an outer
 transaction plus a `SAVEPOINT` that's rolled back at teardown, so nothing persists
 between tests even if the code under test calls `commit()`.
 
 `tests/isolation_plugin.py` switches the whole run to the test database before any app
 module loads, so even code that opens its own session (worker tasks, the lifespan, health
 probes) cannot reach the dev data. It also moves Redis to DB 15 (`TEST_REDIS_DB` to change
-it), so tests don't touch the dev rate limits, cache, relay heartbeat or job queue. If the
+it), so tests don't touch the dev rate limits, relay heartbeat or job queue. If the
 switch did not happen, `tests/conftest.py` refuses to run.
 
 ## Quality gates
